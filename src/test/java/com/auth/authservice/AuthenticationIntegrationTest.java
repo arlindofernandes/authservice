@@ -38,7 +38,7 @@ class AuthenticationIntegrationTest {
 
         @SuppressWarnings("resource")
         @Container
-        static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine")
+        static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
                         .withDatabaseName("authservice")
                         .withUsername("auth")
                         .withPassword("auth");

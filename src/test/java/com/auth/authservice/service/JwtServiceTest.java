@@ -7,6 +7,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.util.Base64;
 import java.util.Date;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +41,21 @@ class JwtServiceTest {
         UUID tenantId = UUID.randomUUID();
         assertThat(jwtService.extractTenantId(token("user@example.com", tenantId.toString(), true, true)))
                 .isEqualTo(tenantId);
+    }
+
+    @Test
+    void shouldIncludeUserIdInGeneratedToken() {
+        UUID userId = UUID.randomUUID();
+        UUID tenantId = UUID.randomUUID();
+        com.auth.authservice.entity.User user = new com.auth.authservice.entity.User();
+        user.setId(userId);
+        user.setEmail("user@example.com");
+        user.setTenantId(tenantId);
+        user.setRoles(Set.of());
+
+        String generatedToken = jwtService.generateToken(user);
+
+        assertThat(jwtService.extractUserId(generatedToken)).isEqualTo(userId);
     }
 
     @Test

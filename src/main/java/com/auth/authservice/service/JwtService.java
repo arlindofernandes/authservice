@@ -45,6 +45,7 @@ public class JwtService {
                 .setSubject(user.getEmail())
                 .setId(UUID.randomUUID().toString())
                 .claim("tenantId", user.getTenantId().toString())
+                .claim("userId", user.getId().toString())
                 .claim("roles", roles)
                 .claim("permissions", permissions)
                 .setIssuedAt(new Date())
@@ -105,6 +106,16 @@ public class JwtService {
             return UUID.fromString(tenantId);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("JWT tenantId claim is invalid", e);
+        }
+    }
+
+    public UUID extractUserId(String token) {
+        String userId = extractClaim(token, claims -> claims.get("userId", String.class));
+        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("JWT userId claim is missing");
+        try {
+            return UUID.fromString(userId);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("JWT userId claim is invalid", e);
         }
     }
 
