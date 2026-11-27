@@ -1,13 +1,14 @@
 package com.auth.authservice.security;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.jspecify.annotations.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -16,8 +17,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.auth.authservice.config.AdminRegistrationProperties;
-import com.auth.authservice.exception.ApiError;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.auth.authservice.exception.ProblemDetailFactory;
+import com.auth.authservice.exception.ProblemDetailResponseWriter;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -27,22 +28,23 @@ import jakarta.servlet.http.HttpServletResponse;
 @Component
 public class PlatformAdminAuthenticationFilter extends OncePerRequestFilter {
     static final String ADMIN_TOKEN_HEADER = "X-Admin-Token";
-    private static final String ADMIN_TENANTS_PATH = "/admin/tenants";
-    private static final String PROMETHEUS_PATH = "/actuator/prometheus";
-
     private final AdminRegistrationProperties properties;
-    private final ObjectMapper objectMapper;
+    private final ProblemDetailFactory problemDetailFactory;
+    private final ProblemDetailResponseWriter problemDetailResponseWriter;
 
-    public PlatformAdminAuthenticationFilter(AdminRegistrationProperties properties, ObjectMapper objectMapper) {
+    public PlatformAdminAuthenticationFilter(
+            AdminRegistrationProperties properties,
+            ProblemDetailFactory problemDetailFactory,
+            ProblemDetailResponseWriter problemDetailResponseWriter) {
         this.properties = properties;
-        this.objectMapper = objectMapper;
+        this.problemDetailFactory = problemDetailFactory;
+        this.problemDetailResponseWriter = problemDetailResponseWriter;
     }
 
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
-        boolean createsTenant = "POST".equals(request.getMethod()) && ADMIN_TENANTS_PATH.equals(request.getRequestURI());
-        boolean readsMetrics = "GET".equals(request.getMethod()) && PROMETHEUS_PATH.equals(request.getRequestURI());
-        return !createsTenant && !readsMetrics;
+        return !PlatformAdminRequestMatchers.TENANT_CREATION.matches(request)
+                && !PlatformAdminRequestMatchers.PROMETHEUS.matches(request);
     }
 
     @Override
@@ -52,12 +54,7 @@ public class PlatformAdminAuthenticationFilter extends OncePerRequestFilter {
         if (suppliedToken == null || !MessageDigest.isEqual(
                 properties.getToken().getBytes(StandardCharsets.UTF_8),
                 suppliedToken.getBytes(StandardCharsets.UTF_8))) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "AdminToken");
-            response.setContentType("application/json");
-            objectMapper.writeValue(response.getWriter(), new ApiError(
-                    Instant.now(), HttpServletResponse.SC_UNAUTHORIZED, "Unauthorized",
-                    "A valid platform administrator token is required", request.getRequestURI(), Map.of()));
+            writeInvalidPlatformAdminToken(request, response);
             return;
         }
 
@@ -65,5 +62,23 @@ public class PlatformAdminAuthenticationFilter extends OncePerRequestFilter {
                 "platform-admin", null, List.of(new SimpleGrantedAuthority("ROLE_PLATFORM_ADMIN")));
         SecurityContextHolder.getContext().setAuthentication(authentication);
         filterChain.doFilter(request, response);
+    }
+
+    private void writeInvalidPlatformAdminToken(
+            HttpServletRequest request,
+            HttpServletResponse response) throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
+        if (response.getHeader(HttpHeaders.WWW_AUTHENTICATE) == null) {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "AdminToken");
+        }
+        ProblemDetail problemDetail = problemDetailFactory.create(
+                HttpStatus.UNAUTHORIZED,
+                "invalid-platform-admin-token",
+                "Invalid platform administrator token",
+                "Platform administrator authentication is required.",
+                URI.create(request.getRequestURI()));
+        problemDetailResponseWriter.write(response, problemDetail);
     }
 }

@@ -94,8 +94,11 @@ class AuthenticationIntegrationTest {
 
                 mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + adminAccessToken))
                                 .andExpect(status().isOk());
-                mockMvc.perform(get("/api/user").header("Authorization", "Bearer " + adminAccessToken))
-                                .andExpect(status().isForbidden());
+                MvcResult accessDenied = mockMvc.perform(get("/api/user")
+                                .header("Authorization", "Bearer " + adminAccessToken))
+                                .andExpect(status().isForbidden())
+                                .andReturn();
+                assertProblemCode(accessDenied, "access-denied");
 
                 JsonNode rotated = refresh(adminRefreshToken, status().isOk());
                 assertThat(rotated.required("refreshToken").asText()).isNotEqualTo(adminRefreshToken);
@@ -125,8 +128,11 @@ class AuthenticationIntegrationTest {
                 refresh(requireNonNull(rotatedRefreshToken), status().isUnauthorized());
 
                 // O access token também não pode mais ser utilizado.
-                mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + rotatedAccessToken))
-                                .andExpect(status().isUnauthorized());
+                MvcResult revokedAccessToken = mockMvc.perform(get("/api/admin")
+                                .header("Authorization", "Bearer " + rotatedAccessToken))
+                                .andExpect(status().isUnauthorized())
+                                .andReturn();
+                assertProblemCode(revokedAccessToken, "invalid-token");
         }
 
         private JsonNode register(@NonNull String email, @NonNull String password, @NonNull String tenantName)
@@ -221,11 +227,24 @@ class AuthenticationIntegrationTest {
         }
 
         @Test
-        void rejectsPublicOrUnauthenticatedTenantRegistration() throws Exception {
+        void removesLegacyTenantRegistrationRouteWithoutPersistingData() throws Exception {
+                JsonNode tenantAdmin = register("admin@acme.test", "AdminSecret123", "Acme");
+                Integer tenantsBefore = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tenant", Integer.class);
+                Integer usersBefore = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users", Integer.class);
+
                 mockMvc.perform(post("/auth/register")
+                                .header("Authorization", "Bearer " + tenantAdmin.required("accessToken").asText())
                                 .contentType(requireNonNull(MediaType.APPLICATION_JSON))
-                                .content("{}"))
-                                .andExpect(status().isUnauthorized());
+                                .content(requireNonNull(objectMapper.writeValueAsString(Map.of(
+                                                "email", "admin@beta.test",
+                                                "password", "AdminSecret123",
+                                                "tenantName", "Beta")))))
+                                .andExpect(status().isNotFound());
+
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tenant", Integer.class))
+                                .isEqualTo(tenantsBefore);
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users", Integer.class))
+                                .isEqualTo(usersBefore);
 
                 mockMvc.perform(post("/admin/tenants")
                                 .contentType(requireNonNull(MediaType.APPLICATION_JSON))
@@ -240,6 +259,8 @@ class AuthenticationIntegrationTest {
                                 .andReturn();
 
                 assertThat(result.getRequest().getSession(false)).isNull();
+                assertThat(result.getResponse().getHeader("WWW-Authenticate")).isEqualTo("Bearer");
+                assertProblemCode(result, "unauthorized");
         }
 
         @Test
@@ -267,8 +288,11 @@ class AuthenticationIntegrationTest {
 
         @Test
         void exposesPrometheusMetricsOnlyWithPlatformAdminToken() throws Exception {
-                mockMvc.perform(get("/actuator/prometheus"))
-                                .andExpect(status().isUnauthorized());
+                MvcResult missingPlatformToken = mockMvc.perform(get("/actuator/prometheus"))
+                                .andExpect(status().isUnauthorized())
+                                .andReturn();
+                assertThat(missingPlatformToken.getResponse().getHeader("WWW-Authenticate")).isEqualTo("AdminToken");
+                assertProblemCode(missingPlatformToken, "invalid-platform-admin-token");
                 mockMvc.perform(get("/actuator/prometheus")
                                 .header("X-Admin-Token", "local-development-admin-token"))
                                 .andExpect(status().isOk());
@@ -332,7 +356,11 @@ class AuthenticationIntegrationTest {
                                 requestId);
                 assertThat(storedPassword).startsWith("$2").isNotEqualTo("MemberSecret123");
 
-                login("acme", "member@example.test", "MemberSecret123", status().isUnauthorized());
+                JsonNode pendingMemberLogin = login("acme", "member@example.test", "MemberSecret123",
+                                status().isUnauthorized());
+                assertThat(pendingMemberLogin.required("code").asText()).isEqualTo("invalid-credentials");
+                assertThat(pendingMemberLogin.required("detail").asText())
+                                .isEqualTo("The supplied credentials are invalid.");
 
                 mockMvc.perform(get("/tenants/membership-requests")
                                 .header("Authorization", "Bearer " + adminAccessToken))
@@ -369,10 +397,12 @@ class AuthenticationIntegrationTest {
                                 .contentType(requireNonNull(MediaType.APPLICATION_JSON))
                                 .content(body))
                                 .andExpect(status().isAccepted());
-                mockMvc.perform(post("/auth/membership-requests")
+                MvcResult duplicateRequest = mockMvc.perform(post("/auth/membership-requests")
                                 .contentType(requireNonNull(MediaType.APPLICATION_JSON))
                                 .content(body))
-                                .andExpect(status().isConflict());
+                                .andExpect(status().isConflict())
+                                .andReturn();
+                assertProblemCode(duplicateRequest, "membership-request-already-exists");
         }
 
         @Test
@@ -391,9 +421,11 @@ class AuthenticationIntegrationTest {
                 String requestId = objectMapper.readTree(requestResult.getResponse().getContentAsString())
                                 .required("id").asText();
 
-                mockMvc.perform(post("/tenants/membership-requests/{requestId}/approve", requestId)
+                MvcResult crossTenantApproval = mockMvc.perform(post("/tenants/membership-requests/{requestId}/approve", requestId)
                                 .header("Authorization", "Bearer " + betaAdmin.required("accessToken").asText()))
-                                .andExpect(status().isNotFound());
+                                .andExpect(status().isNotFound())
+                                .andReturn();
+                assertProblemCode(crossTenantApproval, "membership-request-not-found");
 
                 mockMvc.perform(get("/tenants/membership-requests")
                                 .header("Authorization", "Bearer " + acmeAdmin.required("accessToken").asText()))
@@ -447,5 +479,13 @@ class AuthenticationIntegrationTest {
                                 .andExpect(expectedStatus)
                                 .andReturn();
                 return objectMapper.readTree(result.getResponse().getContentAsString());
+        }
+
+        private void assertProblemCode(MvcResult result, String expectedCode) throws Exception {
+                String contentType = requireNonNull(result.getResponse().getContentType());
+                assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(MediaType.parseMediaType(contentType)))
+                                .isTrue();
+                assertThat(objectMapper.readTree(result.getResponse().getContentAsString())
+                                .required("code").asText()).isEqualTo(expectedCode);
         }
 }

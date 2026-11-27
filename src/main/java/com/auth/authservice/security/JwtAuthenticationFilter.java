@@ -1,11 +1,13 @@
 package com.auth.authservice.security;
 
 import java.io.IOException;
-import java.time.Instant;
-import java.util.Map;
+import java.net.URI;
 import java.util.UUID;
 
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.jspecify.annotations.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -16,10 +18,13 @@ import org.springframework.security.web.authentication.WebAuthenticationDetailsS
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import com.auth.authservice.exception.ApiError;
+import com.auth.authservice.entity.User;
+import com.auth.authservice.exception.ProblemDetailFactory;
+import com.auth.authservice.exception.ProblemDetailResponseWriter;
+import com.auth.authservice.repository.UserRepository;
 import com.auth.authservice.service.JwtService;
 import com.auth.authservice.service.TokenBlacklistService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.auth.authservice.service.ValidatedAccessToken;
 
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -32,17 +37,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final UserDetailsService userDetailsService;
+    private final UserRepository userRepository;
     private final TokenBlacklistService tokenBlacklistService;
-    private final ObjectMapper objectMapper;
+    private final ProblemDetailFactory problemDetailFactory;
+    private final ProblemDetailResponseWriter problemDetailResponseWriter;
 
     public JwtAuthenticationFilter(
             JwtService jwtService,
             UserDetailsService userDetailsService,
-            TokenBlacklistService tokenBlacklistService, ObjectMapper objectMapper) {
+            UserRepository userRepository,
+            TokenBlacklistService tokenBlacklistService,
+            ProblemDetailFactory problemDetailFactory,
+            ProblemDetailResponseWriter problemDetailResponseWriter) {
         this.jwtService = jwtService;
         this.userDetailsService = userDetailsService;
+        this.userRepository = userRepository;
         this.tokenBlacklistService = tokenBlacklistService;
-        this.objectMapper = objectMapper;
+        this.problemDetailFactory = problemDetailFactory;
+        this.problemDetailResponseWriter = problemDetailResponseWriter;
     }
 
     @Override
@@ -61,49 +73,41 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             final String jwt = authHeader.substring(7);
 
+            final ValidatedAccessToken validatedToken;
+
+            try {
+                validatedToken = jwtService.validateAccessToken(jwt);
+            } catch (JwtException | IllegalArgumentException e) {
+                writeInvalidToken(response, request);
+                return;
+            }
+
             try {
                 if (tokenBlacklistService.isBlacklisted(jwt)) {
-                    filterChain.doFilter(request, response);
+                    writeInvalidToken(response, request);
                     return;
                 }
             } catch (RedisConnectionFailureException e) {
-                writeSecurityError(
-                        request,
-                        response,
-                        HttpServletResponse.SC_SERVICE_UNAVAILABLE,
-                        "Service Unavailable",
-                        "Authentication service is temporarily unavailable");
+                writeAuthenticationServiceUnavailable(response, request);
                 return;
             }
 
-            final String email;
-            final UUID tenantId;
-
-            try {
-                email = jwtService.extractEmail(jwt);
-                tenantId = jwtService.extractTenantId(jwt);
-
-                if (email == null || email.isBlank() || tenantId == null) {
-                    throw new IllegalArgumentException("Required JWT claims are missing");
-                }
-
-            } catch (JwtException | IllegalArgumentException e) {
-                writeSecurityError(
-                        request,
-                        response,
-                        HttpServletResponse.SC_UNAUTHORIZED,
-                        "Unauthorized",
-                        "Invalid or expired JWT");
-                return;
-            }
-
+            String email = validatedToken.email();
+            UUID tenantId = validatedToken.tenantId();
+            UUID userId = validatedToken.userId();
             TenantContext.set(tenantId);
 
             try {
+                User user = userRepository.findByEmailAndTenantId(email, tenantId)
+                        .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+                if (!userId.equals(user.getId())) {
+                    throw new IllegalArgumentException("JWT userId does not match the authenticated user");
+                }
+
                 if (SecurityContextHolder.getContext().getAuthentication() == null) {
                     UserDetails userDetails = userDetailsService.loadUserByUsername(email);
 
-                    if (jwtService.isTokenValid(jwt, userDetails, tenantId)) {
+                    if (jwtService.isTokenValid(validatedToken, userDetails, tenantId)) {
                         UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                                 userDetails,
                                 null,
@@ -114,22 +118,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                         SecurityContextHolder.getContext().setAuthentication(authToken);
                     } else {
-                        writeSecurityError(
-                                request,
-                                response,
-                                HttpServletResponse.SC_UNAUTHORIZED,
-                                "Unauthorized",
-                                "Invalid or expired JWT");
+                        writeInvalidToken(response, request);
                         return;
                     }
                 }
             } catch (UsernameNotFoundException | JwtException | IllegalArgumentException exception) {
-                writeSecurityError(
-                        request,
-                        response,
-                        HttpServletResponse.SC_UNAUTHORIZED,
-                        "Unauthorized",
-                        "Invalid or expired JWT");
+                writeInvalidToken(response, request);
                 return;
             }
 
@@ -140,25 +134,38 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
     }
 
-    private void writeSecurityError(
-            HttpServletRequest request,
+    private void writeInvalidToken(
             HttpServletResponse response,
-            int status,
-            String error,
-            String message) throws IOException {
+            HttpServletRequest request) throws IOException {
+        writeProblem(response, request, HttpStatus.UNAUTHORIZED, "invalid-token", "Invalid token",
+                "The access token is invalid.", true);
+    }
 
-        response.setStatus(status);
-        response.setContentType("application/json");
-        response.setCharacterEncoding("UTF-8");
+    private void writeAuthenticationServiceUnavailable(
+            HttpServletResponse response,
+            HttpServletRequest request) throws IOException {
+        writeProblem(response, request, HttpStatus.SERVICE_UNAVAILABLE,
+                "authentication-service-unavailable", "Authentication service unavailable",
+                "Authentication service is temporarily unavailable.", false);
+    }
 
-        objectMapper.writeValue(
-                response.getWriter(),
-                new ApiError(
-                        Instant.now(),
-                        status,
-                        error,
-                        message,
-                        request.getRequestURI(),
-                        Map.of()));
+    private void writeProblem(
+            HttpServletResponse response,
+            HttpServletRequest request,
+            HttpStatus status,
+            String code,
+            String title,
+            String detail,
+            boolean bearerChallenge) throws IOException {
+        SecurityContextHolder.clearContext();
+        if (response.isCommitted()) {
+            return;
+        }
+        if (bearerChallenge && response.getHeader(HttpHeaders.WWW_AUTHENTICATE) == null) {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+        }
+        ProblemDetail problemDetail = problemDetailFactory.create(
+                status, code, title, detail, URI.create(request.getRequestURI()));
+        problemDetailResponseWriter.write(response, problemDetail);
     }
 }

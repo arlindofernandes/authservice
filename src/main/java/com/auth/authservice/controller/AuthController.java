@@ -14,7 +14,6 @@ import com.auth.authservice.dto.LoginRequest;
 import com.auth.authservice.dto.MembershipRequestCreateRequest;
 import com.auth.authservice.dto.MembershipRequestResponse;
 import com.auth.authservice.dto.RefreshRequest;
-import com.auth.authservice.dto.RegisterRequest;
 import com.auth.authservice.security.TenantContext;
 import com.auth.authservice.service.AuthService;
 import com.auth.authservice.service.MembershipRequestService;
@@ -37,14 +36,6 @@ public class AuthController {
     public AuthController(AuthService authService, MembershipRequestService membershipRequestService) {
         this.authService = authService;
         this.membershipRequestService = membershipRequestService;
-    }
-
-    @PostMapping("/register")
-    @Operation(summary = "Register a new tenant and its initial administrator")
-    public AuthResponse register(
-            @Valid @RequestBody RegisterRequest request) {
-
-        return authService.register(request);
     }
 
     @PostMapping("/login")

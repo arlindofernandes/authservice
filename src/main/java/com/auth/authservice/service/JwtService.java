@@ -9,7 +9,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
@@ -19,7 +18,9 @@ import com.auth.authservice.entity.User;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.UnsupportedJwtException;
 
 @Service
 public class JwtService {
@@ -54,26 +55,53 @@ public class JwtService {
                 .compact();
     }
 
-    public String extractEmail(String token) { return extractAllClaims(token).getSubject(); }
+    /**
+     * Validates a compact access token once and returns only the identity claims needed by callers.
+     * No value in the returned record originates from an unverified JWT.
+     */
+    public ValidatedAccessToken validateAccessToken(String token) {
+        Jws<Claims> parsed = Jwts.parserBuilder()
+                .requireIssuer(jwtProperties.getIssuer())
+                .requireAudience(jwtProperties.getAudience())
+                .setSigningKey(jwtProperties.getPublicKey())
+                .build()
+                .parseClaimsJws(token);
+
+        if (!SignatureAlgorithm.RS256.getValue().equals(parsed.getHeader().getAlgorithm())) {
+            throw new UnsupportedJwtException("JWT signing algorithm is not allowed");
+        }
+
+        Claims claims = parsed.getBody();
+        String email = claims.getSubject();
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("JWT subject claim is missing");
+        }
+        if (claims.getId() == null || claims.getId().isBlank()) {
+            throw new IllegalArgumentException("JWT id claim is missing");
+        }
+        if (claims.getExpiration() == null) {
+            throw new IllegalArgumentException("JWT expiration claim is missing");
+        }
+
+        return new ValidatedAccessToken(email, requiredUuidClaim(claims, "tenantId"),
+                requiredUuidClaim(claims, "userId"), claims.getExpiration().toInstant());
+    }
+
+    public String extractEmail(String token) { return validateAccessToken(token).email(); }
     public long getExpiration() { return jwtProperties.getExpiration(); }
 
     public boolean isTokenValid(String token, UserDetails userDetails, UUID expectedTenantId) {
+        return isTokenValid(validateAccessToken(token), userDetails, expectedTenantId);
+    }
+
+    public boolean isTokenValid(ValidatedAccessToken token, UserDetails userDetails, UUID expectedTenantId) {
         if (userDetails == null || expectedTenantId == null) return false;
-        Claims claims = extractAllClaims(token);
-        String email = claims.getSubject();
-        UUID tokenTenantId = extractTenantId(token);
-        Date expiration = claims.getExpiration();
-        return email != null
-                && email.equals(userDetails.getUsername())
-                && tokenTenantId.equals(expectedTenantId)
-                && claims.getId() != null
-                && !claims.getId().isBlank()
+        return token.email().equals(userDetails.getUsername())
+                && token.tenantId().equals(expectedTenantId)
                 && userDetails.isEnabled()
                 && userDetails.isAccountNonExpired()
                 && userDetails.isAccountNonLocked()
-                && userDetails.isCredentialsNonExpired()
-                && expiration != null
-                && expiration.after(new Date());
+                && userDetails.isCredentialsNonExpired();
     }
 
     public Map<String, Object> getJwkSet() {
@@ -85,42 +113,28 @@ public class JwtService {
 
     private PrivateKey signingKey() { return jwtProperties.getPrivateKey(); }
 
-    private Claims extractAllClaims(String token) {
-        return Jwts.parserBuilder()
-                .requireIssuer(jwtProperties.getIssuer())
-                .requireAudience(jwtProperties.getAudience())
-                .setSigningKey(jwtProperties.getPublicKey())
-                .build()
-                .parseClaimsJws(token)
-                .getBody();
-    }
-
     public long getRemainingTime(String token) {
-        return extractAllClaims(token).getExpiration().getTime() - System.currentTimeMillis();
+        return validateAccessToken(token).expiresAt().toEpochMilli() - System.currentTimeMillis();
     }
 
     public UUID extractTenantId(String token) {
-        String tenantId = extractClaim(token, claims -> claims.get("tenantId", String.class));
-        if (tenantId == null || tenantId.isBlank()) throw new IllegalArgumentException("JWT tenantId claim is missing");
-        try {
-            return UUID.fromString(tenantId);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("JWT tenantId claim is invalid", e);
-        }
+        return validateAccessToken(token).tenantId();
     }
 
     public UUID extractUserId(String token) {
-        String userId = extractClaim(token, claims -> claims.get("userId", String.class));
-        if (userId == null || userId.isBlank()) throw new IllegalArgumentException("JWT userId claim is missing");
-        try {
-            return UUID.fromString(userId);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("JWT userId claim is invalid", e);
-        }
+        return validateAccessToken(token).userId();
     }
 
-    public <T> T extractClaim(String token, Function<Claims, T> claimsResolver) {
-        return claimsResolver.apply(extractAllClaims(token));
+    private UUID requiredUuidClaim(Claims claims, String claimName) {
+        String value = claims.get(claimName, String.class);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("JWT " + claimName + " claim is missing");
+        }
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("JWT " + claimName + " claim is invalid", e);
+        }
     }
 
     private String base64Url(BigInteger value) {
