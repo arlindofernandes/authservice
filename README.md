@@ -14,6 +14,8 @@ Implements JWT authentication, Role-Based Access Control (RBAC), refresh token r
 - Redis-based access token blacklist
 - Redis-backed rate limiting for public authentication endpoints
 - Tenant-scoped authentication and membership approval
+- RFC 9457 Problem Details error responses
+- Platform-administrator protection for tenant creation and metrics
 - Interactive OpenAPI documentation with Swagger UI
 
 ---
@@ -50,6 +52,8 @@ Implements JWT authentication, Role-Based Access Control (RBAC), refresh token r
 - ✅ Tenant identification using a unique slug
 - ✅ Membership requests approved by a tenant administrator
 - ✅ Redis-backed rate limiting for authentication endpoints
+- ✅ RFC 9457 error contract (`application/problem+json`)
+- ✅ Platform administrator authentication with `X-Admin-Token`
 - ✅ OpenAPI documentation with Swagger UI
 - ✅ Integration tests with PostgreSQL and Redis using Testcontainers
 
@@ -135,7 +139,7 @@ Both users belong to the same tenant, even though their email domains are differ
 
 ## 🔐 Authentication Flow
 
-The authentication process supports automatic tenant creation and tenant-based login.
+The authentication process supports platform-controlled tenant creation and tenant-based login.
 
 ### Registration, Membership and Login
 
@@ -155,7 +159,7 @@ flowchart TD
     I["User Login"] --> J["Provide tenantSlug, email and password"]
     J --> K["Find Tenant by Slug"]
     K --> L["Validate User Credentials"]
-    L --> M["Generate JWT with tenantId"]
+    L --> M["Generate JWT with tenantId and userId"]
     M --> N["Authenticated Requests"]
 ```
 
@@ -167,7 +171,8 @@ flowchart TD
 4. An **ADMIN** of that tenant approves the request, creating the **USER** account.
 5. The tenant is identified during login using its unique slug.
 6. JWT tokens include the user's `tenantId`.
-7. Authenticated requests use the JWT to establish the tenant context and validate access.
+7. JWT access tokens include `tenantId` and `userId`; authenticated requests use them to establish the tenant context and validate the persisted user identity.
+8. Tenant creation is available only through `POST /admin/tenants`; the legacy `POST /auth/register` route is not available.
 
 ---
 
@@ -205,8 +210,8 @@ Refresh token reuse detection prevents previously rotated tokens from being reus
 ## 🔒 Security
 
 - Passwords hashed with BCrypt.
-- JWT signed with a secret key.
-- Token expiration enforced.
+- Access tokens signed with RSA (`RS256`), with issuer, audience, expiration, `jti`, `tenantId`, and `userId` validation.
+- Token expiration and required claims enforced before Redis or database access.
 - Refresh token rotation with reuse detection.
 - Refresh tokens stored as SHA-256 hashes.
 - Role- and permission-based authorization.
@@ -214,6 +219,30 @@ Refresh token reuse detection prevents previously rotated tokens from being reus
 - Rate limiting by client address: login (5/min), refresh (10/min), tenant creation and membership requests (3/hour).
 - Stateless HTTP security configuration.
 - Tenant-aware authentication and isolation.
+- Tenant creation and Prometheus metrics require the platform-administrator credential and `ROLE_PLATFORM_ADMIN`.
+- Platform endpoint matching is context-path aware.
+
+### Error Responses
+
+Errors use [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) with
+`Content-Type: application/problem+json`. Every problem includes `type`, `title`,
+`status`, `detail`, `instance`, and a stable application `code`.
+
+```json
+{
+  "type": "/problems/invalid-token",
+  "title": "Invalid token",
+  "status": 401,
+  "detail": "The access token is invalid.",
+  "instance": "/api/admin",
+  "code": "invalid-token"
+}
+```
+
+Relevant security codes include `unauthorized`, `access-denied`, `invalid-token`,
+`rate-limit-exceeded`, `rate-limit-service-unavailable`, and
+`invalid-platform-admin-token`. Clients should use the HTTP status and `code`,
+not the human-readable `detail`, for programmatic handling.
 
 ---
 
@@ -268,7 +297,7 @@ http://localhost:8080/swagger-ui/index.html
 
 The OpenAPI specification is exposed at `/v3/api-docs`.
 
-Tokens are signed with RS256. Other microsservices can validate them using the
+Tokens are signed with RS256. Other microservices can validate them using the
 public JSON Web Key Set at `/.well-known/jwks.json`; they must validate the
 configured issuer and audience in addition to the signature.
 
@@ -366,9 +395,11 @@ X-Admin-Token: <platform_admin_token>
 ```
 
 Creates a new tenant and its initial administrator. This endpoint is not public:
-the platform secret is required and must be stored in a secret manager in
-production. A request using an existing tenant name is rejected; use the
-membership-request flow to join that tenant.
+the platform secret is required, the filter grants `ROLE_PLATFORM_ADMIN`, and
+the security configuration also requires that role. Store the secret in a secret
+manager in production. A request using an existing tenant name is rejected; use
+the membership-request flow to join that tenant. A tenant USER or tenant ADMIN
+access token alone cannot create tenants.
 
 Example:
 
@@ -518,13 +549,17 @@ Integration tests validate:
 - Different email domains within the same tenant.
 - Membership request and approval flow.
 - Rate limiting of public authentication endpoints.
+- RFC 9457 error contracts in MVC and security filters.
+- JWT algorithm, issuer, audience, signature, claims, and persisted identity validation.
+- Platform-admin authorization, including requests under a configured context path.
+- Removal of the legacy tenant-registration route and prevention of unauthorized persistence.
 - OpenAPI documentation availability without authentication.
 - Stateless HTTP session behavior.
 
 Latest verification:
 
 ```text
-Tests run: 39
+Tests run: 99
 Failures: 0
 Errors: 0
 Skipped: 0

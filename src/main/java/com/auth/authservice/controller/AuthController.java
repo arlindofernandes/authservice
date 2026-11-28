@@ -27,7 +27,7 @@ import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/auth")
-@Tag(name = "Authentication", description = "Registration, login, token refresh and logout")
+@Tag(name = "Authentication", description = "Login, token refresh, logout, and membership requests")
 public class AuthController {
 
     private final AuthService authService;
