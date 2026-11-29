@@ -1,13 +1,17 @@
 package com.auth.authservice.service;
 
 import java.time.Duration;
-import java.util.Objects;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
 public class TokenBlacklistService {
+    private static final String KEY_PREFIX = "token-blacklist:";
     private final StringRedisTemplate redisTemplate;
 
     public TokenBlacklistService(StringRedisTemplate redisTemplate) {
@@ -18,11 +22,10 @@ public class TokenBlacklistService {
         if (token == null || token.isBlank() || expirationMillis <= 0) {
             return;
         }
-        Duration duration = Objects.requireNonNull(
-                Duration.ofMillis(expirationMillis));
+        Duration duration = Duration.ofMillis(expirationMillis);
 
         redisTemplate.opsForValue().set(
-                token,
+                redisKey(token),
                 "blacklisted",
                 duration);
     }
@@ -32,8 +35,18 @@ public class TokenBlacklistService {
             return false;
         }
 
-        Boolean exists = redisTemplate.hasKey(token);
+        Boolean exists = redisTemplate.hasKey(redisKey(token));
 
         return exists != null && exists;
+    }
+
+    private String redisKey(String token) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(StandardCharsets.UTF_8));
+            return KEY_PREFIX + HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is not available", exception);
+        }
     }
 }
