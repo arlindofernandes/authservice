@@ -234,7 +234,7 @@ Errors use [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) wi
   "title": "Invalid token",
   "status": 401,
   "detail": "The access token is invalid.",
-  "instance": "/api/admin",
+  "instance": "/tenants/membership-requests",
   "code": "invalid-token"
 }
 ```
@@ -498,14 +498,10 @@ Approving a request creates the `USER` account and returns `204 No Content`.
 
 ## 🔒 Protected Routes
 
-Example:
-
-```http
-GET /api/admin
-Authorization: Bearer <access_token>
-```
-
-The service also provides role-protected routes, such as `/api/user`.
+Tenant administrators manage membership requests through
+`/tenants/membership-requests`. Platform administrators create tenants through
+`/admin/tenants`; both operations require their respective authentication
+mechanisms.
 
 ---
 
