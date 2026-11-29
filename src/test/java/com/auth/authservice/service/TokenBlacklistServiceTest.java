@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
@@ -45,13 +46,34 @@ class TokenBlacklistServiceTest {
 
     @Test
     void looksUpTheSameDerivedRedisKey() {
-        when(redisTemplate.hasKey(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        when(redisTemplate.hasKey(org.mockito.ArgumentMatchers.startsWith("token-blacklist:"))).thenReturn(true);
 
         assertThat(service.isBlacklisted(TOKEN)).isTrue();
 
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
         verify(redisTemplate).hasKey(key.capture());
         assertThat(key.getValue()).startsWith("token-blacklist:").doesNotContain(TOKEN);
+    }
+
+    @Test
+    void recognizesLegacyRawTokenKeysOnlyDuringTheReadTransition() {
+        when(redisTemplate.hasKey(org.mockito.ArgumentMatchers.startsWith("token-blacklist:"))).thenReturn(false);
+        when(redisTemplate.hasKey(TOKEN)).thenReturn(true);
+
+        assertThat(service.isBlacklisted(TOKEN)).isTrue();
+
+        verify(redisTemplate).hasKey(org.mockito.ArgumentMatchers.startsWith("token-blacklist:"));
+        verify(redisTemplate).hasKey(TOKEN);
+    }
+
+    @Test
+    void doesNotReadTheLegacyKeyWhenTheHashedKeyExists() {
+        when(redisTemplate.hasKey(org.mockito.ArgumentMatchers.startsWith("token-blacklist:"))).thenReturn(true);
+
+        assertThat(service.isBlacklisted(TOKEN)).isTrue();
+
+        verify(redisTemplate).hasKey(org.mockito.ArgumentMatchers.startsWith("token-blacklist:"));
+        verifyNoMoreInteractions(redisTemplate);
     }
 
     @Test

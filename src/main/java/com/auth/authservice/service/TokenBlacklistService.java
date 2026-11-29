@@ -35,9 +35,15 @@ public class TokenBlacklistService {
             return false;
         }
 
-        Boolean exists = redisTemplate.hasKey(redisKey(token));
+        Boolean hashedKeyExists = redisTemplate.hasKey(redisKey(token));
+        if (Boolean.TRUE.equals(hashedKeyExists)) {
+            return true;
+        }
 
-        return exists != null && exists;
+        // Legacy entries expire with the access-token TTL. Read them only to prevent a
+        // revoked token created before the key-format migration from becoming valid again.
+        Boolean legacyKeyExists = redisTemplate.hasKey(token);
+        return Boolean.TRUE.equals(legacyKeyExists);
     }
 
     private String redisKey(String token) {
