@@ -38,9 +38,9 @@ class JwtServiceTest {
     }
 
     @Test
-    void shouldExtractTenantIdFromValidToken() {
+    void shouldExposeTenantIdFromValidatedToken() {
         UUID tenantId = UUID.randomUUID();
-        assertThat(jwtService.extractTenantId(token("user@example.com", tenantId.toString(), true, true)))
+        assertThat(jwtService.validateAccessToken(token("user@example.com", tenantId.toString(), true, true)).tenantId())
                 .isEqualTo(tenantId);
     }
 
@@ -56,19 +56,19 @@ class JwtServiceTest {
 
         String generatedToken = jwtService.generateToken(user);
 
-        assertThat(jwtService.extractUserId(generatedToken)).isEqualTo(userId);
+        assertThat(jwtService.validateAccessToken(generatedToken).userId()).isEqualTo(userId);
     }
 
     @Test
     void shouldThrowExceptionWhenTenantIdIsMissing() {
-        assertThatThrownBy(() -> jwtService.extractTenantId(token("user@example.com", null, true, true)))
+        assertThatThrownBy(() -> jwtService.validateAccessToken(token("user@example.com", null, true, true)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("JWT tenantId claim is missing");
     }
 
     @Test
     void shouldThrowExceptionWhenTenantIdIsInvalid() {
-        assertThatThrownBy(() -> jwtService.extractTenantId(token("user@example.com", "invalid-uuid", true, true)))
+        assertThatThrownBy(() -> jwtService.validateAccessToken(token("user@example.com", "invalid-uuid", true, true)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("JWT tenantId claim is invalid");
     }
@@ -91,7 +91,8 @@ class JwtServiceTest {
 
     @Test
     void shouldRejectTokenWhenTenantIdDoesNotMatch() {
-        assertThat(jwtService.isTokenValid(token("user@example.com", UUID.randomUUID().toString(), true, true), user(), UUID.randomUUID()))
+        assertThat(jwtService.isTokenValid(
+                jwtService.validateAccessToken(token("user@example.com", UUID.randomUUID().toString(), true, true)), user(), UUID.randomUUID()))
                 .isFalse();
     }
 
@@ -99,7 +100,8 @@ class JwtServiceTest {
     void shouldRejectTokenForDisabledUser() {
         UUID tenantId = UUID.randomUUID();
         var disabledUser = User.withUsername("user@example.com").password("password").authorities("ROLE_USER").disabled(true).build();
-        assertThat(jwtService.isTokenValid(token("user@example.com", tenantId.toString(), true, true), disabledUser, tenantId)).isFalse();
+        assertThat(jwtService.isTokenValid(
+                jwtService.validateAccessToken(token("user@example.com", tenantId.toString(), true, true)), disabledUser, tenantId)).isFalse();
     }
 
     @Test

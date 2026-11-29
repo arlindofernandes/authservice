@@ -1,7 +1,6 @@
 package com.auth.authservice.service;
 
 import java.math.BigInteger;
-import java.security.PrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.util.Arrays;
 import java.util.Base64;
@@ -51,7 +50,7 @@ public class JwtService {
                 .claim("permissions", permissions)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + jwtProperties.getExpiration()))
-                .signWith(signingKey(), SignatureAlgorithm.RS256)
+                .signWith(jwtProperties.getPrivateKey(), SignatureAlgorithm.RS256)
                 .compact();
     }
 
@@ -87,12 +86,7 @@ public class JwtService {
                 requiredUuidClaim(claims, "userId"), claims.getExpiration().toInstant());
     }
 
-    public String extractEmail(String token) { return validateAccessToken(token).email(); }
     public long getExpiration() { return jwtProperties.getExpiration(); }
-
-    public boolean isTokenValid(String token, UserDetails userDetails, UUID expectedTenantId) {
-        return isTokenValid(validateAccessToken(token), userDetails, expectedTenantId);
-    }
 
     public boolean isTokenValid(ValidatedAccessToken token, UserDetails userDetails, UUID expectedTenantId) {
         if (userDetails == null || expectedTenantId == null) return false;
@@ -111,18 +105,8 @@ public class JwtService {
                 "n", base64Url(publicKey.getModulus()), "e", base64Url(publicKey.getPublicExponent()))));
     }
 
-    private PrivateKey signingKey() { return jwtProperties.getPrivateKey(); }
-
     public long getRemainingTime(String token) {
         return validateAccessToken(token).expiresAt().toEpochMilli() - System.currentTimeMillis();
-    }
-
-    public UUID extractTenantId(String token) {
-        return validateAccessToken(token).tenantId();
-    }
-
-    public UUID extractUserId(String token) {
-        return validateAccessToken(token).userId();
     }
 
     private UUID requiredUuidClaim(Claims claims, String claimName) {
