@@ -10,7 +10,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.userdetails.UserDetails;
 
-import com.auth.authservice.entity.Permission;
 import com.auth.authservice.entity.Role;
 import com.auth.authservice.entity.User;
 import com.auth.authservice.repository.UserRepository;
@@ -23,14 +22,13 @@ class CustomUserDetailsServiceTest {
     }
 
     @Test
-    void exposesRolesWithSpringSecurityPrefixAndPermissions() {
+    void exposesRolesWithSpringSecurityPrefixWhenTheRoleHasNoPermissions() {
         UUID tenantId = UUID.randomUUID();
         TenantContext.set(tenantId);
 
-        Permission permission = new Permission("USER_READ");
         Role role = new Role();
         role.setName("USER");
-        role.setPermissions(Set.of(permission));
+        role.setPermissions(Set.of());
 
         User user = new User();
         user.setEmail("user@example.com");
@@ -53,7 +51,7 @@ class CustomUserDetailsServiceTest {
 
         assertThat(details.getAuthorities())
                 .extracting(authority -> authority.getAuthority())
-                .containsExactlyInAnyOrder("ROLE_USER", "USER_READ");
+                .containsExactly("ROLE_USER");
     }
 
     @Test

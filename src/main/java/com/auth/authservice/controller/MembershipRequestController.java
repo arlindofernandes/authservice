@@ -21,7 +21,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 @RestController
 @RequestMapping("/tenants/membership-requests")
-@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "Tenant membership", description = "Administrative membership request operations")
 @SecurityRequirement(name = "bearerAuth")
 public class MembershipRequestController {
@@ -32,12 +31,14 @@ public class MembershipRequestController {
     }
 
     @GetMapping
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('MEMBERSHIP_REQUEST_READ')")
     @Operation(summary = "List pending membership requests for the current tenant")
     public List<MembershipRequestResponse> list() {
         return membershipRequestService.listForTenant(TenantContext.require());
     }
 
     @PostMapping("/{requestId}/approve")
+    @PreAuthorize("hasRole('ADMIN') and hasAuthority('MEMBERSHIP_REQUEST_APPROVE')")
     @Operation(summary = "Approve a pending membership request")
     public ResponseEntity<Void> approve(@PathVariable UUID requestId) {
         membershipRequestService.approve(requestId, TenantContext.require());
