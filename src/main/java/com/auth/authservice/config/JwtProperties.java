@@ -4,6 +4,8 @@ import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.Signature;
+import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
@@ -30,11 +32,15 @@ public class JwtProperties {
 
     @PostConstruct
     void validateKeys() {
-        getPrivateKey();
+        PrivateKey signingKey = getPrivateKey();
+        if (!(signingKey instanceof RSAPrivateKey rsaPrivateKey) || rsaPrivateKey.getModulus().bitLength() < 2048) {
+            throw new IllegalStateException("JWT private key must be an RSA key with at least 2048 bits");
+        }
         PublicKey verificationKey = getPublicKey();
         if (!(verificationKey instanceof RSAPublicKey rsaPublicKey) || rsaPublicKey.getModulus().bitLength() < 2048) {
             throw new IllegalStateException("JWT public key must be an RSA key with at least 2048 bits");
         }
+        validateKeyPair(signingKey, verificationKey);
     }
 
     public PrivateKey getPrivateKey() { return parsePrivateKey(privateKey); }
@@ -55,6 +61,24 @@ public class JwtProperties {
                     .generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(encodedKey)));
         } catch (IllegalArgumentException | GeneralSecurityException exception) {
             throw new IllegalStateException("JWT public key must be a Base64-encoded X.509 RSA key", exception);
+        }
+    }
+
+    private void validateKeyPair(PrivateKey privateKey, PublicKey publicKey) {
+        try {
+            byte[] probe = "authservice-jwt-key-pair-validation".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            Signature signer = Signature.getInstance("SHA256withRSA");
+            signer.initSign(privateKey);
+            signer.update(probe);
+
+            Signature verifier = Signature.getInstance("SHA256withRSA");
+            verifier.initVerify(publicKey);
+            verifier.update(probe);
+            if (!verifier.verify(signer.sign())) {
+                throw new IllegalStateException("JWT private and public keys do not form a valid RSA key pair");
+            }
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException("JWT private and public keys do not form a valid RSA key pair", exception);
         }
     }
 

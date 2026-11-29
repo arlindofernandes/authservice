@@ -14,14 +14,24 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import com.auth.authservice.exception.ProblemDetailFactory;
 import com.auth.authservice.exception.ProblemDetailResponseWriter;
+import com.auth.authservice.support.TestSecurityProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 @JsonTest
+@ActiveProfiles("test")
 class ProblemDetailSecurityHandlersTest {
+
+    @DynamicPropertySource
+    static void securityProperties(DynamicPropertyRegistry registry) {
+        TestSecurityProperties.register(registry);
+    }
 
     @Autowired
     private ObjectMapper objectMapper;

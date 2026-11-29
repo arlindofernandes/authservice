@@ -21,9 +21,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import com.auth.authservice.exception.ProblemDetailFactory;
 import com.auth.authservice.exception.ProblemDetailResponseWriter;
+import com.auth.authservice.support.TestSecurityProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -32,7 +36,13 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 
 @JsonTest
+@ActiveProfiles("test")
 class RateLimitFilterTest {
+
+    @DynamicPropertySource
+    static void securityProperties(DynamicPropertyRegistry registry) {
+        TestSecurityProperties.register(registry);
+    }
     private static final String CLIENT_IP = "203.0.113.10";
 
     @Autowired

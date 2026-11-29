@@ -1,6 +1,4 @@
 spring:
-  profiles:
-    active: ${SPRING_PROFILES_ACTIVE:dev}
   lifecycle:
     timeout-per-shutdown-phase: 20s
   datasource:
@@ -14,6 +12,18 @@ spring:
     redis:
       connect-timeout: ${REDIS_CONNECT_TIMEOUT_MS:3000}
       timeout: ${REDIS_COMMAND_TIMEOUT_MS:2000}
+
+jwt:
+  private-key: ${JWT_PRIVATE_KEY}
+  public-key: ${JWT_PUBLIC_KEY}
+  issuer: ${JWT_ISSUER}
+  audience: ${JWT_AUDIENCE}
+  key-id: ${JWT_KEY_ID}
+  expiration: ${JWT_EXPIRATION}
+
+admin:
+  registration:
+    token: ${ADMIN_REGISTRATION_TOKEN}
 
 server:
   shutdown: graceful

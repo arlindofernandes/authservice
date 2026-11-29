@@ -25,6 +25,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import com.auth.authservice.exception.ProblemDetailFactory;
 import com.auth.authservice.exception.ProblemDetailResponseWriter;
@@ -32,6 +35,7 @@ import com.auth.authservice.repository.UserRepository;
 import com.auth.authservice.service.JwtService;
 import com.auth.authservice.service.TokenBlacklistService;
 import com.auth.authservice.service.ValidatedAccessToken;
+import com.auth.authservice.support.TestSecurityProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -39,7 +43,13 @@ import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 
 @JsonTest
+@ActiveProfiles("test")
 class JwtAuthenticationFilterTest {
+
+    @DynamicPropertySource
+    static void securityProperties(DynamicPropertyRegistry registry) {
+        TestSecurityProperties.register(registry);
+    }
 
     @Autowired
     private ObjectMapper objectMapper;

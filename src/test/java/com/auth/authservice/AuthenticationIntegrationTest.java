@@ -19,6 +19,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultMatcher;
@@ -30,9 +31,11 @@ import org.testcontainers.utility.DockerImageName;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.auth.authservice.support.TestSecurityProperties;
 
 @Testcontainers
 @SpringBootTest(properties = "management.defaults.metrics.export.enabled=true")
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 class AuthenticationIntegrationTest {
 
@@ -62,6 +65,7 @@ class AuthenticationIntegrationTest {
 
         @DynamicPropertySource
         static void configureProperties(DynamicPropertyRegistry registry) {
+                TestSecurityProperties.register(registry);
                 registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
                 registry.add("spring.datasource.username", POSTGRES::getUsername);
                 registry.add("spring.datasource.password", POSTGRES::getPassword);
@@ -138,7 +142,7 @@ class AuthenticationIntegrationTest {
         private JsonNode register(@NonNull String email, @NonNull String password, @NonNull String tenantName)
                         throws Exception {
                 MvcResult result = mockMvc.perform(post("/admin/tenants")
-                                .header("X-Admin-Token", "local-development-admin-token")
+                                .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
                                 .contentType("application/json")
                                 .content(requireNonNull(objectMapper.writeValueAsString(Map.of(
                                                 "email", email,
@@ -217,7 +221,7 @@ class AuthenticationIntegrationTest {
                                 "Acme");
 
                 mockMvc.perform(post("/admin/tenants")
-                                .header("X-Admin-Token", "local-development-admin-token")
+                                .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
                                 .contentType(requireNonNull(MediaType.APPLICATION_JSON))
                                 .content(requireNonNull(objectMapper.writeValueAsString(Map.of(
                                                 "email", "admin@company.test",
@@ -294,7 +298,7 @@ class AuthenticationIntegrationTest {
                 assertThat(missingPlatformToken.getResponse().getHeader("WWW-Authenticate")).isEqualTo("AdminToken");
                 assertProblemCode(missingPlatformToken, "invalid-platform-admin-token");
                 mockMvc.perform(get("/actuator/prometheus")
-                                .header("X-Admin-Token", "local-development-admin-token"))
+                                .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN))
                                 .andExpect(status().isOk());
         }
 
@@ -305,7 +309,7 @@ class AuthenticationIntegrationTest {
                 login("acme", "admin@acme.test", "wrong-password", status().isUnauthorized());
 
                 mockMvc.perform(get("/actuator/prometheus")
-                                .header("X-Admin-Token", "local-development-admin-token"))
+                                .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN))
                                 .andExpect(status().isOk())
                                 .andExpect(result -> assertThat(result.getResponse().getContentAsString())
                                                 .contains("auth_logins_success_total", "auth_logins_failed_total",
@@ -325,7 +329,7 @@ class AuthenticationIntegrationTest {
                 register("admin@acme.test", "AdminSecret123", "Acme");
 
                 mockMvc.perform(post("/admin/tenants")
-                                .header("X-Admin-Token", "local-development-admin-token")
+                                .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
                                 .contentType(requireNonNull(MediaType.APPLICATION_JSON))
                                 .content(requireNonNull(objectMapper.writeValueAsString(Map.of(
                                                 "email", "user@gmail.com",

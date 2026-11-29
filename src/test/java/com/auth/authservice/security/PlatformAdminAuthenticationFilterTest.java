@@ -20,17 +20,27 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import com.auth.authservice.config.AdminRegistrationProperties;
 import com.auth.authservice.exception.ProblemDetailFactory;
 import com.auth.authservice.exception.ProblemDetailResponseWriter;
+import com.auth.authservice.support.TestSecurityProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.servlet.FilterChain;
 
 @JsonTest
+@ActiveProfiles("test")
 class PlatformAdminAuthenticationFilterTest {
+
+    @DynamicPropertySource
+    static void securityProperties(DynamicPropertyRegistry registry) {
+        TestSecurityProperties.register(registry);
+    }
     private static final String ADMIN_TOKEN = "platform-admin-test-token";
 
     @Autowired

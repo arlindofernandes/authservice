@@ -1,0 +1,7 @@
+spring:
+  config:
+    activate:
+      on-profile: test
+
+# JWT and platform-admin properties are provided by TestSecurityProperties.
+# They are generated per JVM and are never read from local environment files.

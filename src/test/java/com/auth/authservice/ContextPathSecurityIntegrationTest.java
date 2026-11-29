@@ -19,6 +19,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.testcontainers.containers.GenericContainer;
@@ -34,16 +35,18 @@ import com.auth.authservice.repository.UserRepository;
 import com.auth.authservice.service.JwtService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.auth.authservice.support.TestSecurityProperties;
 
 @Testcontainers
 @SpringBootTest(properties = {
         "management.defaults.metrics.export.enabled=true",
         "server.servlet.context-path=/identity"
 })
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 class ContextPathSecurityIntegrationTest {
     private static final String CONTEXT_PATH = "/identity";
-    private static final String PLATFORM_TOKEN = "local-development-admin-token";
+    private static final String PLATFORM_TOKEN = TestSecurityProperties.PLATFORM_ADMIN_TOKEN;
 
     @SuppressWarnings("resource")
     @Container
@@ -68,6 +71,7 @@ class ContextPathSecurityIntegrationTest {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
+        TestSecurityProperties.register(registry);
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);

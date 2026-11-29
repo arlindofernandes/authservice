@@ -25,6 +25,16 @@ class JwtPropertiesTest {
                 .withMessage("JWT public key must be a Base64-encoded X.509 RSA key");
     }
 
+    @Test
+    void rejectsKeysThatDoNotBelongToTheSamePair() throws Exception {
+        JwtProperties properties = validProperties();
+        KeyPair anotherPair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
+        properties.setPublicKey(Base64.getEncoder().encodeToString(anotherPair.getPublic().getEncoded()));
+
+        assertThatIllegalStateException().isThrownBy(properties::validateKeys)
+                .withMessage("JWT private and public keys do not form a valid RSA key pair");
+    }
+
     private JwtProperties validProperties() throws Exception {
         KeyPair pair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
         JwtProperties properties = new JwtProperties();

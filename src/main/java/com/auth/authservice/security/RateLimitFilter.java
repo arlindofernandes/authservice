@@ -91,11 +91,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private Limit resolveLimit(HttpServletRequest request) {
-        return LIMITED_ENDPOINTS.stream()
-                .filter(endpoint -> endpoint.matcher().matches(request))
-                .map(LimitedEndpoint::limit)
-                .findFirst()
-                .orElse(null);
+        for (LimitedEndpoint endpoint : LIMITED_ENDPOINTS) {
+            if (endpoint.matcher().matches(request)) {
+                return endpoint.limit();
+            }
+        }
+        return null;
     }
 
     private void writeProblem(

@@ -11,12 +11,22 @@ import org.springframework.boot.test.autoconfigure.json.JsonTest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
+import com.auth.authservice.support.TestSecurityProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 @JsonTest
+@ActiveProfiles("test")
 class ProblemDetailResponseWriterTest {
+
+    @DynamicPropertySource
+    static void securityProperties(DynamicPropertyRegistry registry) {
+        TestSecurityProperties.register(registry);
+    }
 
     private final ProblemDetailFactory factory = new ProblemDetailFactory();
 
