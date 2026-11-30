@@ -5,7 +5,10 @@ import org.junit.jupiter.api.Test; import org.springframework.boot.test.context.
 import com.auth.authservice.support.TestSecurityProperties;
 @Testcontainers @ActiveProfiles("test") @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties="server.forward-headers-strategy=none")
 class ForwardHeadersDisabledIntegrationTest {
- @Container static final PostgreSQLContainer<?> POSTGRES=new PostgreSQLContainer<>("postgres:16-alpine").withDatabaseName("forward-disabled").withUsername("auth").withPassword("auth"); @Container static final GenericContainer<?> REDIS=new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379); @LocalServerPort int port;
+ @SuppressWarnings("resource")
+ @Container static final PostgreSQLContainer<?> POSTGRES=new PostgreSQLContainer<>("postgres:16-alpine").withDatabaseName("forward-disabled").withUsername("auth").withPassword("auth");
+ @SuppressWarnings("resource")
+ @Container static final GenericContainer<?> REDIS=new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379); @LocalServerPort int port;
  @DynamicPropertySource static void p(DynamicPropertyRegistry r){TestSecurityProperties.register(r);r.add("spring.datasource.url",POSTGRES::getJdbcUrl);r.add("spring.datasource.username",POSTGRES::getUsername);r.add("spring.datasource.password",POSTGRES::getPassword);r.add("spring.data.redis.host",REDIS::getHost);r.add("spring.data.redis.port",()->REDIS.getMappedPort(6379));}
  @Test void disabledForwardHeadersIgnoreSpoofing() throws Exception {for(int i=0;i<5;i++)assertThat(call("203.0.113."+i).statusCode()).isNotEqualTo(429);assertThat(call("198.51.100.1").statusCode()).isEqualTo(429);}
  HttpResponse<String> call(String x)throws Exception{return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/auth/login")).header("Content-Type","application/json").header("X-Forwarded-For",x).header("Forwarded","for="+x).header("X-Real-IP",x).POST(HttpRequest.BodyPublishers.ofString("{}")).build(),HttpResponse.BodyHandlers.ofString());}

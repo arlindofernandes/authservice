@@ -8,7 +8,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -32,8 +31,10 @@ import com.auth.authservice.support.TestSecurityProperties;
 @ActiveProfiles("test")
 @Testcontainers
 class RemoteIpValveIntegrationTest {
+    @SuppressWarnings("resource")
     @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
             .withDatabaseName("authservice-remoteip").withUsername("auth").withPassword("auth");
+    @SuppressWarnings("resource")
     @Container static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
             .withExposedPorts(6379);
 

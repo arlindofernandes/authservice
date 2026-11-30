@@ -6,7 +6,10 @@ import org.junit.jupiter.api.Test; import org.springframework.boot.test.context.
 import com.auth.authservice.support.TestSecurityProperties;
 @Testcontainers @ActiveProfiles("test") @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={"server.servlet.context-path=/identity","server.forward-headers-strategy=native","server.tomcat.remoteip.internal-proxies=^127[.]0[.]0[.]1$"})
 class ProxyContextPathIntegrationTest {
- @Container static final PostgreSQLContainer<?> POSTGRES=new PostgreSQLContainer<>("postgres:16-alpine").withDatabaseName("proxy-context").withUsername("auth").withPassword("auth"); @Container static final GenericContainer<?> REDIS=new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379); @LocalServerPort int port;
+ @SuppressWarnings("resource")
+ @Container static final PostgreSQLContainer<?> POSTGRES=new PostgreSQLContainer<>("postgres:16-alpine").withDatabaseName("proxy-context").withUsername("auth").withPassword("auth");
+ @SuppressWarnings("resource")
+ @Container static final GenericContainer<?> REDIS=new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379); @LocalServerPort int port;
  @DynamicPropertySource static void p(DynamicPropertyRegistry r){TestSecurityProperties.register(r);r.add("spring.datasource.url",POSTGRES::getJdbcUrl);r.add("spring.datasource.username",POSTGRES::getUsername);r.add("spring.datasource.password",POSTGRES::getPassword);r.add("spring.data.redis.host",REDIS::getHost);r.add("spring.data.redis.port",()->REDIS.getMappedPort(6379));}
  @Test void proxiedLoginAtContextPathIsRateLimited() throws Exception {for(int i=0;i<5;i++)assertThat(call().statusCode()).isNotEqualTo(429);assertThat(call().statusCode()).isEqualTo(429);}
  HttpResponse<String> call()throws Exception{return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/identity/auth/login")).header("Content-Type","application/json").header("X-Forwarded-For","203.0.113.90").POST(HttpRequest.BodyPublishers.ofString("{}")).build(),HttpResponse.BodyHandlers.ofString());}
