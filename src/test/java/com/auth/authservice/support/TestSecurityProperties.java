@@ -26,6 +26,9 @@ public final class TestSecurityProperties {
         registry.add("admin.registration.token", () -> PLATFORM_ADMIN_TOKEN);
     }
 
+    public static String privateKey() { return PRIVATE_KEY; }
+    public static String publicKey() { return PUBLIC_KEY; }
+
     private static KeyPair generateKeyPair() {
         try {
             KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");

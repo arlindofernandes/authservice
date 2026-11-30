@@ -133,6 +133,22 @@ class RateLimitFilterTest {
         verifyNoInteractions(filterChain);
     }
 
+    @ParameterizedTest
+    @MethodSource("spoofedForwardingHeaders")
+    void ignoresClientSuppliedForwardingHeadersWhenTheContainerHasNotTrustedThem(String header, String value)
+            throws Exception {
+        MockHttpServletRequest request = request("/auth/login");
+        request.addHeader(header, value);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain filterChain = mock(FilterChain.class);
+        when(rateLimitService.isAllowed("login", CLIENT_IP, 5, Duration.ofMinutes(1))).thenReturn(true);
+
+        filter.doFilter(request, response, filterChain);
+
+        verify(rateLimitService).isAllowed("login", CLIENT_IP, 5, Duration.ofMinutes(1));
+        verify(filterChain).doFilter(request, response);
+    }
+
     private void assertProblem(
             MockHttpServletResponse response,
             HttpStatus status,
@@ -163,5 +179,14 @@ class RateLimitFilterTest {
                 Arguments.of("/auth/refresh", "refresh", 10, Duration.ofMinutes(1)),
                 Arguments.of("/admin/tenants", "tenant-creation", 3, Duration.ofHours(1)),
                 Arguments.of("/auth/membership-requests", "membership-request", 3, Duration.ofHours(1)));
+    }
+
+    private static Stream<Arguments> spoofedForwardingHeaders() {
+        return Stream.of(
+                Arguments.of("X-Forwarded-For", "198.51.100.9"),
+                Arguments.of("Forwarded", "for=198.51.100.9"),
+                Arguments.of("X-Real-IP", "198.51.100.9"),
+                Arguments.of("X-Forwarded-For", "not-an-ip"),
+                Arguments.of("X-Forwarded-For", "[2001:db8::1]"));
     }
 }

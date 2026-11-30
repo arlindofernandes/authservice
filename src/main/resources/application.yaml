@@ -27,8 +27,19 @@ admin:
 
 server:
   shutdown: graceful
+  # Keep the connection peer as the client identity unless native proxy support
+  # is explicitly enabled by the deployment.
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
   tomcat:
     connection-timeout: ${HTTP_CONNECTION_TIMEOUT_MS:5000}
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+      # An empty-match expression trusts no peer by default. Configure only
+      # Peers explicitly trusted to process forwarding headers. This is a regex.
+      internal-proxies: ${TRUSTED_PROXY_INTERNAL_PROXIES:^$}
+      # Also trusts a directly connected peer when it matches; leave empty unless required.
+      trusted-proxies: ${TRUSTED_PROXY_CHAIN:}
 
 management:
   tracing:
