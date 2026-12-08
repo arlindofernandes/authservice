@@ -16,6 +16,10 @@ import com.auth.authservice.security.TenantContext;
 import com.auth.authservice.service.MembershipRequestService;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -32,14 +36,27 @@ public class MembershipRequestController {
 
     @GetMapping
     @PreAuthorize("hasRole('ADMIN') and hasAuthority('MEMBERSHIP_REQUEST_READ')")
-    @Operation(summary = "List pending membership requests for the current tenant")
+    @Operation(summary = "List pending membership requests for the current tenant", description = "Requires ADMIN and MEMBERSHIP_REQUEST_READ. Results are restricted to the tenant in the authenticated Bearer token. Missing or invalid Bearer authentication returns a Bearer challenge.")
+    @ApiResponse(responseCode = "200", description = "Pending membership requests", content = @Content(mediaType = "application/json", array = @ArraySchema(schema = @Schema(implementation = MembershipRequestResponse.class))))
+    @ApiResponse(responseCode = "401", ref = "#/components/responses/Unauthorized")
+    @ApiResponse(responseCode = "403", ref = "#/components/responses/Forbidden")
+    @ApiResponse(responseCode = "500", ref = "#/components/responses/InternalServerError")
+    @ApiResponse(responseCode = "503", ref = "#/components/responses/ServiceUnavailable")
     public List<MembershipRequestResponse> list() {
         return membershipRequestService.listForTenant(TenantContext.require());
     }
 
     @PostMapping("/{requestId}/approve")
     @PreAuthorize("hasRole('ADMIN') and hasAuthority('MEMBERSHIP_REQUEST_APPROVE')")
-    @Operation(summary = "Approve a pending membership request")
+    @Operation(summary = "Approve a pending membership request", description = "Requires ADMIN and MEMBERSHIP_REQUEST_APPROVE. Only requests belonging to the authenticated tenant can be approved; a request outside that tenant returns membership-request-not-found. Missing or invalid Bearer authentication returns a Bearer challenge.")
+    @ApiResponse(responseCode = "204", description = "Membership request approved", content = @Content)
+    @ApiResponse(responseCode = "400", ref = "#/components/responses/BadRequest")
+    @ApiResponse(responseCode = "401", ref = "#/components/responses/Unauthorized")
+    @ApiResponse(responseCode = "403", ref = "#/components/responses/Forbidden")
+    @ApiResponse(responseCode = "404", ref = "#/components/responses/NotFound")
+    @ApiResponse(responseCode = "409", ref = "#/components/responses/Conflict")
+    @ApiResponse(responseCode = "500", ref = "#/components/responses/InternalServerError")
+    @ApiResponse(responseCode = "503", ref = "#/components/responses/ServiceUnavailable")
     public ResponseEntity<Void> approve(@PathVariable UUID requestId) {
         membershipRequestService.approve(requestId, TenantContext.require());
         return ResponseEntity.noContent().build();

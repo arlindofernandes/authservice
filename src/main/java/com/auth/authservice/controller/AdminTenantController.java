@@ -13,6 +13,9 @@ import com.auth.authservice.dto.RegisterRequest;
 import com.auth.authservice.service.AuthService;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -29,7 +32,14 @@ public class AdminTenantController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasRole('PLATFORM_ADMIN')")
-    @Operation(summary = "Create a tenant and its initial administrator")
+    @Operation(summary = "Create a tenant and its initial administrator", description = "Requires the platform administrator token and PLATFORM_ADMIN role. Issues an access and refresh token for the initial administrator. Missing or invalid platform credentials return invalid-platform-admin-token with WWW-Authenticate: AdminToken. A supplied invalid Bearer token can also be rejected with a Bearer challenge; blacklist unavailability can return authentication-service-unavailable.")
+    @ApiResponse(responseCode = "201", description = "Tenant and administrator created", content = @Content(mediaType = "application/json", schema = @Schema(implementation = AuthResponse.class)))
+    @ApiResponse(responseCode = "400", ref = "#/components/responses/BadRequest")
+    @ApiResponse(responseCode = "401", ref = "#/components/responses/Unauthorized")
+    @ApiResponse(responseCode = "409", ref = "#/components/responses/Conflict")
+    @ApiResponse(responseCode = "429", ref = "#/components/responses/TooManyRequests")
+    @ApiResponse(responseCode = "500", ref = "#/components/responses/InternalServerError")
+    @ApiResponse(responseCode = "503", ref = "#/components/responses/ServiceUnavailable")
     public AuthResponse registerTenant(@Valid @RequestBody RegisterRequest request) {
         return authService.register(request);
     }

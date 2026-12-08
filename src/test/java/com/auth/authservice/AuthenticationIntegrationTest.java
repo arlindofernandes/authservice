@@ -277,6 +277,82 @@ class AuthenticationIntegrationTest {
         }
 
         @Test
+        void documentsProductionOperationsAndTheirResponses() throws Exception {
+                JsonNode api = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+                                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+                assertThat(api.at("/info/description").asText()).contains("X-Request-Id", "128", "generated");
+                assertOperation(api, "/auth/login", "post", "200", "LoginRequest", "AuthResponse", null,
+                                Map.of("400", "BadRequest", "401", "Unauthorized", "429", "TooManyRequests", "500", "InternalServerError", "503", "ServiceUnavailable"));
+                assertOperation(api, "/auth/refresh", "post", "200", "RefreshRequest", "AuthResponse", null,
+                                Map.of("400", "BadRequest", "401", "Unauthorized", "429", "TooManyRequests", "500", "InternalServerError", "503", "ServiceUnavailable"));
+                assertOperation(api, "/auth/membership-requests", "post", "202", "MembershipRequestCreateRequest", "MembershipRequestResponse", null,
+                                Map.of("400", "BadRequest", "401", "Unauthorized", "409", "Conflict", "429", "TooManyRequests", "500", "InternalServerError", "503", "ServiceUnavailable"));
+                assertOperation(api, "/auth/logout", "post", "204", "RefreshRequest", null, "bearerAuth",
+                                Map.of("400", "BadRequest", "401", "Unauthorized", "500", "InternalServerError", "503", "ServiceUnavailable"));
+                assertOperation(api, "/admin/tenants", "post", "201", "RegisterRequest", "AuthResponse", "platformAdminToken",
+                                Map.of("400", "BadRequest", "401", "Unauthorized", "409", "Conflict", "429", "TooManyRequests", "500", "InternalServerError", "503", "ServiceUnavailable"));
+                assertOperation(api, "/tenants/membership-requests", "get", "200", null, null, "bearerAuth",
+                                Map.of("401", "Unauthorized", "403", "Forbidden", "500", "InternalServerError", "503", "ServiceUnavailable"));
+                assertOperation(api, "/tenants/membership-requests/{requestId}/approve", "post", "204", null, null, "bearerAuth",
+                                Map.of("400", "BadRequest", "401", "Unauthorized", "403", "Forbidden", "404", "NotFound", "409", "Conflict", "500", "InternalServerError", "503", "ServiceUnavailable"));
+                assertOperation(api, "/.well-known/jwks.json", "get", "200", null, null, null,
+                                Map.of("401", "Unauthorized", "500", "InternalServerError", "503", "ServiceUnavailable"));
+                JsonNode listSchema = api.path("paths").path("/tenants/membership-requests").path("get")
+                                .at("/responses/200/content/application~1json/schema");
+                assertThat(listSchema.path("type").asText()).isEqualTo("array");
+                assertThat(listSchema.at("/items/$ref").asText()).isEqualTo("#/components/schemas/MembershipRequestResponse");
+                assertThat(api.path("paths").path("/.well-known/jwks.json").path("get")
+                                .at("/responses/200/content/application~1json/schema/type").asText()).isEqualTo("object");
+                assertThat(api.path("paths").path("/auth/refresh").path("post").path("description").asText())
+                                .contains("single-use", "remaining non-revoked", "seven days", "seconds");
+                assertThat(api.path("paths").path("/auth/logout").path("post").path("description").asText())
+                                .contains("expired access token", "tenant");
+                assertThat(api.path("paths").path("/tenants/membership-requests").path("get").path("description").asText())
+                                .contains("ADMIN", "MEMBERSHIP_REQUEST_READ", "tenant");
+                assertThat(api.path("paths").path("/tenants/membership-requests/{requestId}/approve").path("post").path("description").asText())
+                                .contains("ADMIN", "MEMBERSHIP_REQUEST_APPROVE", "tenant");
+        }
+
+        private void assertOperation(JsonNode api, String path, String method, String success, String requestSchema,
+                        String responseSchema, String security, Map<String, String> errors) {
+                JsonNode operation = api.path("paths").path(path).path(method);
+                assertThat(operation.isObject()).as(path).isTrue();
+                JsonNode responses = operation.path("responses");
+                java.util.Set<String> expected = new java.util.HashSet<>(errors.keySet());
+                expected.add(success);
+                java.util.Set<String> actual = new java.util.HashSet<>();
+                responses.fieldNames().forEachRemaining(actual::add);
+                assertThat(actual).as(path).containsExactlyInAnyOrderElementsOf(expected);
+                errors.forEach((status, component) -> {
+                        assertThat(responses.path(status).path("$ref").asText()).isEqualTo("#/components/responses/" + component);
+                        assertThat(api.path("components").path("responses").path(component).isObject()).isTrue();
+                });
+                if (requestSchema != null) {
+                        assertThat(operation.at("/requestBody/content/application~1json/schema/$ref").asText())
+                                        .isEqualTo("#/components/schemas/" + requestSchema);
+                        assertThat(api.path("components").path("schemas").path(requestSchema).isObject()).isTrue();
+                } else {
+                        assertThat(operation.has("requestBody")).isFalse();
+                }
+                if (responseSchema != null) {
+                        assertThat(responses.path(success).at("/content/application~1json/schema/$ref").asText())
+                                        .isEqualTo("#/components/schemas/" + responseSchema);
+                        assertThat(api.path("components").path("schemas").path(responseSchema).isObject()).isTrue();
+                }
+                if ("204".equals(success)) {
+                        assertThat(responses.path(success).has("content")).isFalse();
+                }
+                if (security == null) {
+                        assertThat(operation.path("security").isMissingNode() || operation.path("security").isEmpty()).isTrue();
+                } else {
+                        assertThat(operation.path("security").isArray()).isTrue();
+                        assertThat(operation.path("security").size()).isEqualTo(1);
+                        assertThat(operation.path("security").get(0).path(security).isArray()).isTrue();
+                        assertThat(api.path("components").path("securitySchemes").path(security).isObject()).isTrue();
+                }
+        }
+
+        @Test
         void documentsSharedContractsInGeneratedOpenApi() throws Exception {
                 JsonNode api = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
                                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());

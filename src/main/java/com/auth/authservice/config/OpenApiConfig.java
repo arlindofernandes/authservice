@@ -25,7 +25,9 @@ public class OpenApiConfig {
                 .info(new Info()
                         .title("Auth Service API")
                         .version("v1")
-                        .description("Authentication, authorization and tenant membership approval API."))
+                        .description("Authentication, authorization and tenant membership approval API. "
+                                + "Requests may include X-Request-Id with 1 to 128 letters, digits, periods, underscores or hyphens. "
+                                + "The response includes X-Request-Id; a missing or invalid value is replaced by a generated identifier."))
                 .components(new Components().addSecuritySchemes("bearerAuth", new SecurityScheme()
                         .type(SecurityScheme.Type.HTTP)
                         .scheme("bearer")
