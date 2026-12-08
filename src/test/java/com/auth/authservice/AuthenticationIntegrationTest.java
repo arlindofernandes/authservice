@@ -277,6 +277,160 @@ class AuthenticationIntegrationTest {
         }
 
         @Test
+        void matchesDocumentedSuccessContractsAcrossProductionEndpoints() throws Exception {
+                JsonNode api = openApi();
+                MvcResult created = mockMvc.perform(post("/admin/tenants").header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"admin@acme.test\",\"password\":\"AdminSecret123\",\"tenantName\":\"Acme\"}"))
+                                .andReturn();
+                JsonNode registration = assertDocumentedJson(api, "/admin/tenants", "post", created, 201, "AuthResponse");
+                MvcResult login = mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"tenantSlug\":\"acme\",\"email\":\"admin@acme.test\",\"password\":\"AdminSecret123\"}")).andReturn();
+                JsonNode tokens = assertDocumentedJson(api, "/auth/login", "post", login, 200, "AuthResponse");
+                MvcResult refreshed = mockMvc.perform(post("/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("refreshToken", tokens.path("refreshToken").asText())))).andReturn();
+                JsonNode rotated = assertDocumentedJson(api, "/auth/refresh", "post", refreshed, 200, "AuthResponse");
+                String authorization = "Bearer " + registration.path("accessToken").asText();
+                MvcResult submitted = mockMvc.perform(post("/auth/membership-requests").contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"tenantSlug\":\"acme\",\"email\":\"member@acme.test\",\"password\":\"MemberSecret123\"}")).andReturn();
+                JsonNode member = assertDocumentedJson(api, "/auth/membership-requests", "post", submitted, 202, "MembershipRequestResponse");
+                assertThat(member.path("id").isTextual()).isTrue();
+                assertThat(member.path("email").isTextual()).isTrue();
+                assertThat(member.path("requestedAt").isTextual()).isTrue();
+                MvcResult list = mockMvc.perform(get("/tenants/membership-requests").header("Authorization", authorization)).andReturn();
+                assertThat(list.getResponse().getStatus()).isEqualTo(200);
+                assertThat(MediaType.APPLICATION_JSON.isCompatibleWith(MediaType.parseMediaType(requireNonNull(list.getResponse().getContentType())))).isTrue();
+                assertThat(api.path("paths").path("/tenants/membership-requests").path("get").at("/responses/200/content/application~1json/schema/items/$ref").asText()).isEqualTo("#/components/schemas/MembershipRequestResponse");
+                assertThat(objectMapper.readTree(list.getResponse().getContentAsString()).get(0).path("id")).isEqualTo(member.path("id"));
+                MvcResult approved = mockMvc.perform(post("/tenants/membership-requests/{requestId}/approve", member.path("id").asText()).header("Authorization", authorization)).andReturn();
+                assertDocumentedEmpty(api, "/tenants/membership-requests/{requestId}/approve", approved);
+                MvcResult logout = mockMvc.perform(post("/auth/logout").header("Authorization", "Bearer " + rotated.path("accessToken").asText())
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of("refreshToken", rotated.path("refreshToken").asText())))).andReturn();
+                assertDocumentedEmpty(api, "/auth/logout", logout);
+                MvcResult jwks = mockMvc.perform(get("/.well-known/jwks.json").header("X-Request-Id", "contract-test")).andReturn();
+                assertThat(jwks.getResponse().getStatus()).isEqualTo(200);
+                assertThat(jwks.getResponse().getHeader("X-Request-Id")).isEqualTo("contract-test");
+                assertThat(MediaType.APPLICATION_JSON.isCompatibleWith(MediaType.parseMediaType(requireNonNull(jwks.getResponse().getContentType())))).isTrue();
+                assertThat(api.path("paths").path("/.well-known/jwks.json").path("get").at("/responses/200/content/application~1json/schema/type").asText()).isEqualTo("object");
+                assertThat(objectMapper.readTree(jwks.getResponse().getContentAsString()).at("/keys/0/kty").asText()).isEqualTo("RSA");
+        }
+
+        @Test
+        void matchesDocumentedProblemsFromMvcAndSecurity() throws Exception {
+                JsonNode api = openApi();
+                MvcResult validation = mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON).content("{}").header("X-Request-Id", "problem-test")).andReturn();
+                assertDocumentedProblem(api, "/auth/login", "post", validation, 400, "validation-error", true);
+                assertThat(validation.getResponse().getHeader("X-Request-Id")).isEqualTo("problem-test");
+                MvcResult invalidJwt = mockMvc.perform(get("/.well-known/jwks.json").header("Authorization", "Bearer malformed")).andReturn();
+                assertDocumentedProblem(api, "/.well-known/jwks.json", "get", invalidJwt, 401, "invalid-token", false);
+                assertThat(invalidJwt.getResponse().getHeader("WWW-Authenticate")).isEqualTo("Bearer");
+                assertThat(invalidJwt.getResponse().getHeader("X-Request-Id")).isNotBlank();
+                MvcResult platform = mockMvc.perform(post("/admin/tenants").contentType(MediaType.APPLICATION_JSON).content("{}")).andReturn();
+                assertDocumentedProblem(api, "/admin/tenants", "post", platform, 401, "invalid-platform-admin-token", false);
+                assertThat(platform.getResponse().getHeader("WWW-Authenticate")).isEqualTo("AdminToken");
+                MvcResult invalidRefresh = mockMvc.perform(post("/auth/refresh").contentType(MediaType.APPLICATION_JSON).content("{\"refreshToken\":\"invalid\"}")).andReturn();
+                assertDocumentedProblem(api, "/auth/refresh", "post", invalidRefresh, 401, "invalid-refresh-token", false);
+        }
+
+        @Test
+        void rejectsReusedAndExpiredRefreshTokensAndRevokesOtherSessions() throws Exception {
+                JsonNode api = openApi();
+                JsonNode first = register("admin@acme.test", "AdminSecret123", "Acme");
+                JsonNode second = login("acme", "admin@acme.test", "AdminSecret123", status().isOk());
+                String oldToken = first.path("refreshToken").asText();
+                JsonNode replacement = refresh(oldToken, status().isOk());
+                MvcResult reuse = mockMvc.perform(post("/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("refreshToken", oldToken)))).andReturn();
+                assertDocumentedProblem(api, "/auth/refresh", "post", reuse, 401, "invalid-refresh-token", false);
+                refresh(replacement.path("refreshToken").asText(), status().isUnauthorized());
+                refresh(second.path("refreshToken").asText(), status().isUnauthorized());
+                JsonNode fresh = login("acme", "admin@acme.test", "AdminSecret123", status().isOk());
+                String raw = fresh.path("refreshToken").asText();
+                String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                                .digest(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                assertThat(jdbcTemplate.update("UPDATE refresh_token SET expiry_date = CURRENT_TIMESTAMP - INTERVAL '1 day' WHERE token_hash = ?", hash)).isEqualTo(1);
+                MvcResult expired = mockMvc.perform(post("/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("refreshToken", raw)))).andReturn();
+                assertDocumentedProblem(api, "/auth/refresh", "post", expired, 401, "invalid-refresh-token", false);
+        }
+
+        @Test
+        void rejectsExpiredAccessTokenOnLogout() throws Exception {
+                JsonNode api = openApi();
+                JsonNode admin = register("admin@acme.test", "AdminSecret123", "Acme");
+                var jwtProperties = new com.auth.authservice.config.JwtProperties();
+                jwtProperties.setPrivateKey(TestSecurityProperties.privateKey());
+                var claims = io.jsonwebtoken.Jwts.parserBuilder().setSigningKey(jwtPublicKey()).build()
+                                .parseClaimsJws(admin.path("accessToken").asText()).getBody();
+                String expired = io.jsonwebtoken.Jwts.builder().setClaims(claims)
+                                .setExpiration(java.util.Date.from(java.time.Instant.now().minusSeconds(120)))
+                                .signWith(jwtProperties.getPrivateKey(), io.jsonwebtoken.SignatureAlgorithm.RS256).compact();
+                MvcResult result = mockMvc.perform(post("/auth/logout").header("Authorization", "Bearer " + expired)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("refreshToken", admin.path("refreshToken").asText())))).andReturn();
+                assertDocumentedProblem(api, "/auth/logout", "post", result, 401, "invalid-token", false);
+                assertThat(result.getResponse().getHeader("WWW-Authenticate")).isEqualTo("Bearer");
+                refresh(admin.path("refreshToken").asText(), status().isOk());
+        }
+
+        private java.security.PublicKey jwtPublicKey() throws Exception {
+                return java.security.KeyFactory.getInstance("RSA").generatePublic(new java.security.spec.X509EncodedKeySpec(
+                                java.util.Base64.getDecoder().decode(TestSecurityProperties.publicKey())));
+        }
+
+        private JsonNode openApi() throws Exception {
+                return objectMapper.readTree(mockMvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                                .andReturn().getResponse().getContentAsString());
+        }
+
+        private JsonNode assertDocumentedJson(JsonNode api, String path, String method, MvcResult result, int status, String schemaName) throws Exception {
+                assertThat(result.getResponse().getStatus()).isEqualTo(status);
+                assertThat(MediaType.APPLICATION_JSON.isCompatibleWith(MediaType.parseMediaType(requireNonNull(result.getResponse().getContentType())))).isTrue();
+                assertThat(api.path("paths").path(path).path(method).path("responses").path(Integer.toString(status))
+                                .at("/content/application~1json/schema/$ref").asText()).isEqualTo("#/components/schemas/" + schemaName);
+                JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
+                if ("AuthResponse".equals(schemaName)) {
+                        for (String field : java.util.List.of("accessToken", "refreshToken", "tokenType")) {
+                                assertThat(body.path(field).isTextual()).isTrue();
+                                assertThat(body.path(field).asText()).isNotBlank();
+                        }
+                        assertThat(body.path("tokenType").asText()).isEqualTo("Bearer");
+                        assertThat(body.path("expiresIn").isIntegralNumber()).isTrue();
+                        assertThat(body.path("expiresIn").asLong()).isEqualTo(900);
+                }
+                return body;
+        }
+
+        private void assertDocumentedEmpty(JsonNode api, String path, MvcResult result) throws Exception {
+                assertThat(result.getResponse().getStatus()).isEqualTo(204);
+                assertThat(result.getResponse().getContentAsByteArray()).isEmpty();
+                assertThat(api.path("paths").path(path).path("post").path("responses").path("204").has("content")).isFalse();
+        }
+
+        private void assertDocumentedProblem(JsonNode api, String path, String method, MvcResult result, int status, String code, boolean hasFieldErrors) throws Exception {
+                assertThat(result.getResponse().getStatus()).isEqualTo(status);
+                assertThat(MediaType.APPLICATION_PROBLEM_JSON.isCompatibleWith(MediaType.parseMediaType(requireNonNull(result.getResponse().getContentType())))).isTrue();
+                String ref = api.path("paths").path(path).path(method).path("responses").path(Integer.toString(status)).path("$ref").asText();
+                assertThat(ref).startsWith("#/components/responses/");
+                JsonNode response = api.path("components").path("responses").path(ref.substring(ref.lastIndexOf('/') + 1));
+                assertThat(response.at("/content/application~1problem+json/schema/$ref").asText()).isEqualTo("#/components/schemas/ProblemDetail");
+                JsonNode problem = objectMapper.readTree(result.getResponse().getContentAsString());
+                for (String field : java.util.List.of("type", "title", "detail", "instance", "code")) {
+                        assertThat(problem.path(field).isTextual()).as(field).isTrue();
+                        assertThat(problem.path(field).asText()).as(field).isNotBlank();
+                }
+                assertThat(problem.path("type").asText()).isEqualTo("/problems/" + code);
+                assertThat(problem.path("code").asText()).isEqualTo(code);
+                assertThat(problem.path("status").isIntegralNumber()).isTrue();
+                assertThat(problem.path("status").asInt()).isEqualTo(status);
+                assertThat(problem.path("instance").asText()).isEqualTo(result.getRequest().getRequestURI());
+                assertThat(problem.has("fieldErrors")).isEqualTo(hasFieldErrors);
+                if (hasFieldErrors) {
+                        assertThat(problem.path("fieldErrors").isObject()).isTrue();
+                        problem.path("fieldErrors").elements().forEachRemaining(value -> assertThat(value.isTextual()).isTrue());
+                }
+        }
+
+        @Test
         void documentsProductionOperationsAndTheirResponses() throws Exception {
                 JsonNode api = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
                                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
@@ -534,9 +688,10 @@ class AuthenticationIntegrationTest {
                                 .andExpect(status().isOk());
                 mockMvc.perform(get("/api/admin").header("Authorization", "Bearer " + memberAccessToken))
                                 .andExpect(status().isForbidden());
-                mockMvc.perform(get("/tenants/membership-requests")
+                MvcResult forbidden = mockMvc.perform(get("/tenants/membership-requests")
                                 .header("Authorization", "Bearer " + memberAccessToken))
-                                .andExpect(status().isForbidden());
+                                .andExpect(status().isForbidden()).andReturn();
+                assertDocumentedProblem(openApi(), "/tenants/membership-requests", "get", forbidden, 403, "access-denied", false);
         }
 
         @Test
@@ -557,6 +712,7 @@ class AuthenticationIntegrationTest {
                                 .andExpect(status().isConflict())
                                 .andReturn();
                 assertProblemCode(duplicateRequest, "membership-request-already-exists");
+                assertDocumentedProblem(openApi(), "/auth/membership-requests", "post", duplicateRequest, 409, "membership-request-already-exists", false);
         }
 
         @Test
@@ -580,6 +736,7 @@ class AuthenticationIntegrationTest {
                                 .andExpect(status().isNotFound())
                                 .andReturn();
                 assertProblemCode(crossTenantApproval, "membership-request-not-found");
+                assertDocumentedProblem(openApi(), "/tenants/membership-requests/{requestId}/approve", "post", crossTenantApproval, 404, "membership-request-not-found", false);
 
                 mockMvc.perform(get("/tenants/membership-requests")
                                 .header("Authorization", "Bearer " + acmeAdmin.required("accessToken").asText()))
@@ -620,6 +777,9 @@ class AuthenticationIntegrationTest {
                                 .andReturn();
 
                 assertThat(result.getResponse().getHeader("Retry-After")).isEqualTo("60");
+                JsonNode api = openApi();
+                assertDocumentedProblem(api, "/auth/login", "post", result, 429, "rate-limit-exceeded", false);
+                assertThat(api.at("/components/responses/TooManyRequests/headers/Retry-After/schema/type").asText()).isEqualTo("integer");
         }
 
         private JsonNode login(@NonNull String tenantSlug, @NonNull String email, @NonNull String password,
