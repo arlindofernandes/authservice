@@ -1,6 +1,7 @@
 package com.auth.authservice.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -190,6 +191,41 @@ class JwtAuthenticationFilterTest {
                 "Authentication service is temporarily unavailable.");
         assertThat(response.getHeader(HttpHeaders.WWW_AUTHENTICATE)).isNull();
         verifyNoInteractions(userRepository, userDetailsService, filterChain);
+    }
+
+    @Test
+    void failsClosedForBlacklistTimeoutAndTransientResourceFailure() throws Exception {
+        stubClaims("valid-token", "user@example.com", UUID.randomUUID(), UUID.randomUUID());
+        for (RuntimeException failure : java.util.List.of(
+                new org.springframework.dao.QueryTimeoutException("sensitive timeout details"),
+                new org.springframework.dao.TransientDataAccessResourceException("sensitive resource details"),
+                new org.springframework.dao.DataAccessResourceFailureException("sensitive resource details"))) {
+            org.mockito.Mockito.doThrow(failure).when(tokenBlacklistService).isBlacklisted("valid-token");
+            MockHttpServletRequest request = bearerRequest("valid-token");
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            response.setHeader("X-Request-Id", "correlation-test");
+            FilterChain chain = mock(FilterChain.class);
+
+            filter.doFilter(request, response, chain);
+
+            assertProblem(response, HttpStatus.SERVICE_UNAVAILABLE, "authentication-service-unavailable",
+                    "Authentication service is temporarily unavailable.");
+            assertThat(response.getHeader("X-Request-Id")).isEqualTo("correlation-test");
+            assertThat(response.getContentAsString()).doesNotContain("sensitive");
+            assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+            verifyNoInteractions(userRepository, userDetailsService, chain);
+        }
+    }
+
+    @Test
+    void doesNotClassifyProgrammingErrorsAsRedisUnavailability() throws Exception {
+        stubClaims("valid-token", "user@example.com", UUID.randomUUID(), UUID.randomUUID());
+        when(tokenBlacklistService.isBlacklisted("valid-token"))
+                .thenThrow(new org.springframework.dao.InvalidDataAccessApiUsageException("invalid usage"));
+        FilterChain chain = mock(FilterChain.class);
+        assertThatThrownBy(() -> filter.doFilter(bearerRequest("valid-token"), new MockHttpServletResponse(), chain))
+                .isInstanceOf(org.springframework.dao.InvalidDataAccessApiUsageException.class);
+        verifyNoInteractions(userRepository, userDetailsService, chain);
     }
 
     @Test

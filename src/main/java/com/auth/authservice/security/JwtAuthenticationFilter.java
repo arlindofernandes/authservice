@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.UUID;
 
-import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -87,7 +89,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     writeInvalidToken(response, request);
                     return;
                 }
-            } catch (RedisConnectionFailureException e) {
+            } catch (DataAccessResourceFailureException | TransientDataAccessResourceException | QueryTimeoutException e) {
                 writeAuthenticationServiceUnavailable(response, request);
                 return;
             }
