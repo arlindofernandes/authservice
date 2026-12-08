@@ -58,6 +58,9 @@ class AuthenticationIntegrationTest {
         private ObjectMapper objectMapper;
 
         @Autowired
+        private org.springdoc.core.customizers.GlobalOpenApiCustomizer sharedContractCustomizer;
+
+        @Autowired
         private JdbcTemplate jdbcTemplate;
 
         @Autowired
@@ -271,6 +274,77 @@ class AuthenticationIntegrationTest {
         void exposesOpenApiDocumentationWithoutAuthentication() throws Exception {
                 mockMvc.perform(get("/v3/api-docs"))
                                 .andExpect(status().isOk());
+        }
+
+        @Test
+        void documentsSharedContractsInGeneratedOpenApi() throws Exception {
+                JsonNode api = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+                                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+                JsonNode schemas = api.at("/components/schemas");
+                JsonNode auth = schemas.path("AuthResponse");
+                assertThat(objectMapper.convertValue(auth.path("required"), String[].class))
+                                .containsExactlyInAnyOrder("accessToken", "refreshToken", "tokenType", "expiresIn");
+                assertThat(auth.at("/properties/expiresIn/description").asText()).containsIgnoringCase("seconds");
+                assertThat(objectMapper.convertValue(auth.at("/properties/tokenType/enum"), String[].class))
+                                .containsExactly("Bearer");
+                JsonNode problem = schemas.path("ProblemDetail");
+                assertThat(objectMapper.convertValue(problem.path("required"), String[].class))
+                                .containsExactlyInAnyOrder("type", "title", "status", "detail", "instance", "code");
+                for (String field : java.util.List.of("type", "title", "detail", "instance", "code")) {
+                        assertThat(problem.at("/properties/" + field + "/type").asText()).isEqualTo("string");
+                }
+                assertThat(problem.at("/properties/type/format").asText()).isEqualTo("uri-reference");
+                assertThat(problem.at("/properties/instance/format").asText()).isEqualTo("uri-reference");
+                assertThat(problem.at("/properties/status/type").asText()).isEqualTo("integer");
+                assertThat(problem.at("/properties/fieldErrors/type").asText()).isEqualTo("object");
+                assertThat(problem.at("/properties/fieldErrors/additionalProperties/type").asText()).isEqualTo("string");
+                for (String name : java.util.List.of("BadRequest", "Unauthorized", "Forbidden", "NotFound",
+                                "Conflict", "TooManyRequests", "InternalServerError", "ServiceUnavailable")) {
+                        JsonNode response = api.at("/components/responses/" + name);
+                        assertThat(response.path("description").asText()).isNotBlank();
+                        assertThat(response.at("/content/application~1problem+json/schema/$ref").asText())
+                                        .isEqualTo("#/components/schemas/ProblemDetail");
+                }
+                JsonNode retry = api.at("/components/responses/TooManyRequests/headers/Retry-After");
+                assertThat(retry.path("description").asText()).containsIgnoringCase("seconds");
+                assertThat(retry.at("/schema/type").asText()).isEqualTo("integer");
+                assertThat(retry.at("/schema/format").asText()).isEqualTo("int64");
+                assertThat(retry.path("description").asText()).containsIgnoringCase("not the remaining window");
+                assertThat(api.at("/components/securitySchemes/bearerAuth/type").asText()).isEqualTo("http");
+                assertThat(api.at("/components/securitySchemes/bearerAuth/scheme").asText()).isEqualTo("bearer");
+                assertThat(api.at("/components/securitySchemes/bearerAuth/bearerFormat").asText()).isEqualTo("JWT");
+                assertThat(api.at("/components/securitySchemes/platformAdminToken/type").asText()).isEqualTo("apiKey");
+                assertThat(api.at("/components/securitySchemes/platformAdminToken/name").asText()).isEqualTo("X-Admin-Token");
+                assertThat(api.at("/components/securitySchemes/platformAdminToken/in").asText()).isEqualTo("header");
+                JsonNode second = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
+                                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+                assertThat(second).isEqualTo(api);
+        }
+
+        @Test
+        void returnsCompleteAuthResponsesForRegistrationLoginAndRefresh() throws Exception {
+                JsonNode registration = register("admin@acme.test", "AdminSecret123", "Acme");
+                JsonNode login = login("acme", "admin@acme.test", "AdminSecret123", status().isOk());
+                JsonNode rotated = refresh(login.required("refreshToken").asText(), status().isOk());
+                for (JsonNode response : java.util.List.of(registration, login, rotated)) {
+                        assertThat(response.path("accessToken").asText()).isNotBlank();
+                        assertThat(response.path("refreshToken").asText()).isNotBlank();
+                        assertThat(response.path("tokenType").asText()).isEqualTo("Bearer");
+                        assertThat(response.path("expiresIn").isIntegralNumber()).isTrue();
+                        assertThat(response.path("expiresIn").asLong()).isEqualTo(900);
+                }
+        }
+
+        @Test
+        void sharedContractCustomizerIsIdempotentAndPreservesOtherComponents() {
+                var api = new io.swagger.v3.oas.models.OpenAPI().components(
+                                new io.swagger.v3.oas.models.Components().addSecuritySchemes("existing",
+                                                new io.swagger.v3.oas.models.security.SecurityScheme()));
+                sharedContractCustomizer.customise(api);
+                sharedContractCustomizer.customise(api);
+                assertThat(api.getComponents().getSchemas()).containsOnlyKeys("ProblemDetail");
+                assertThat(api.getComponents().getResponses()).hasSize(8);
+                assertThat(api.getComponents().getSecuritySchemes()).containsOnlyKeys("existing");
         }
 
         @Test

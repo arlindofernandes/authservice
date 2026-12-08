@@ -1,10 +1,16 @@
 package com.auth.authservice.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 public class AuthResponse {
 
+    @Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "Signed access token", example = "synthetic-access-token")
     private final String accessToken;
+    @Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "Opaque refresh token", example = "synthetic-refresh-token")
     private final String refreshToken;
+    @Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "Access token type", allowableValues = "Bearer", example = "Bearer")
     private final String tokenType;
+    @Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "Configured access token lifetime in seconds", example = "900")
     private final long expiresIn;
 
     public AuthResponse(String accessToken,
