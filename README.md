@@ -328,9 +328,34 @@ The database pool and network timeouts are configured through `DB_POOL_*`,
 Their development defaults are conservative; size the database pool according
 to the connection limit of the production PostgreSQL instance.
 
-Distributed traces use OpenTelemetry over OTLP. In production, configure
-`OTLP_TRACING_ENDPOINT` to point to an OpenTelemetry Collector and choose the
-sampling rate with `TRACING_SAMPLING_PROBABILITY`.
+Distributed traces use OpenTelemetry. To run without a trace collector, set
+`MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED=false`. To export traces, set it to
+`true` and set `MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT` to the
+collector's complete OTLP/HTTP traces endpoint, including its path. Spring
+Boot 4 defaults to HTTP transport. When no endpoint is configured, its
+property-based auto-configuration does not create an OTLP span exporter, even
+when export is enabled. Sampling is independent: set
+`TRACING_SAMPLING_PROBABILITY` (default `1.0`) to control sampled traces;
+sampling zero does not disable the exporter.
+If a configured collector becomes unavailable, trace export attempts fail;
+failed delivery must not be treated as guaranteed trace storage.
+
+Migrate existing deployments from `OTLP_TRACING_ENDPOINT` to the native
+`MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT`; the old variable and
+`management.otlp.tracing.endpoint` no longer configure the exporter. Update
+deployment environment files before upgrading; Docker Compose passes its `.env`
+values to the service. The example environment disables trace export explicitly.
+
+The OpenTelemetry starter also includes a separate Micrometer OTLP metrics
+registry. Its export is controlled independently by
+`MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED`; disabling trace export does not
+disable metrics export or Prometheus. Review the metrics exporter configuration
+when no collector is present; the registry defaults to an OTLP/HTTP metrics
+endpoint on localhost when no metrics endpoint is specified. Set
+`MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED=false` if OTLP metrics are not needed.
+Disabling both OTLP exports leaves Micrometer Observation and Tracing,
+Prometheus, JSON logging, and health probes available. Prometheus remains
+protected by the platform administrator credential.
 
 Docker Compose exposes only the API port. PostgreSQL and Redis communicate with
 the application through the internal service names `db` and `redis`; access the
