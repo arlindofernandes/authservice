@@ -3,6 +3,37 @@
 .idea
 .vscode
 target
+
+# Local environment configuration at any depth
 .env
+.env.*
+**/.env
+**/.env.*
+
+# Cryptographic material at any depth
 *.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.pkcs8
+*.der
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+**/*.pkcs8
+**/*.der
+
+# Local credentials and agent state
+.aws
+.codex
+.agents
+secrets
+.secrets
+**/secrets
+**/.secrets
 README.md
