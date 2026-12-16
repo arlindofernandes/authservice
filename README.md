@@ -260,6 +260,7 @@ Create the local environment file and generate an RSA key pair for JWT signing:
 
 ```bash
 cp .env.example .env
+chmod 600 .env
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-private.pem
 openssl pkcs8 -topk8 -nocrypt -in jwt-private.pem -outform DER | base64 -w0
 openssl pkey -in jwt-private.pem -pubout -outform DER | base64 -w0
@@ -267,7 +268,8 @@ openssl pkey -in jwt-private.pem -pubout -outform DER | base64 -w0
 
 Set the private-key and public-key output in `JWT_PRIVATE_KEY` and
 `JWT_PUBLIC_KEY` in `.env`. Also set a production `JWT_ISSUER`,
-`JWT_AUDIENCE`, and unique `JWT_KEY_ID`, then start the stack:
+`JWT_AUDIENCE`, and unique `JWT_KEY_ID`. Set three distinct strong database
+passwords before starting the stack:
 
 ```bash
 docker compose up --build -d
@@ -334,7 +336,9 @@ Distributed traces use OpenTelemetry. To run without a trace collector, set
 collector's complete OTLP/HTTP traces endpoint, including its path. Spring
 Boot 4 defaults to HTTP transport. When no endpoint is configured, its
 property-based auto-configuration does not create an OTLP span exporter, even
-when export is enabled. Sampling is independent: set
+when export is enabled. Docker Compose forwards an optional endpoint only when
+it is set. An explicitly empty endpoint is not equivalent to an absent endpoint:
+when export is enabled, an empty endpoint causes startup to fail. Sampling is independent: set
 `TRACING_SAMPLING_PROBABILITY` (default `1.0`) to control sampled traces;
 sampling zero does not disable the exporter.
 If a configured collector becomes unavailable, trace export attempts fail;
@@ -372,8 +376,12 @@ SPRING_PROFILES_ACTIVE=prod
 
 DB_NAME=authdb
 DB_URL=jdbc:postgresql://db:5432/authdb
-DB_USER=auth
-DB_PASSWORD=auth
+DB_ADMIN_USER=auth_admin
+DB_ADMIN_PASSWORD=<database administrator password>
+DB_USER=auth_app
+DB_PASSWORD=<runtime password>
+FLYWAY_USER=auth_migrator
+FLYWAY_PASSWORD=<migration password>
 
 REDIS_HOST=redis
 REDIS_PORT=6379
@@ -534,6 +542,66 @@ mechanisms.
 
 Database schema and versioning are managed using Flyway migrations.
 
+The PostgreSQL initialization script provisions three distinct login roles.
+`DB_ADMIN_USER` administers the database and is not passed to the application
+container. `FLYWAY_USER` owns the application schema and objects, runs Flyway
+at application startup, and owns the separate `auth_flyway` history schema.
+`DB_USER` is the datasource identity; it has only the explicit object privileges
+listed below and cannot create or alter objects or access the Flyway history.
+Neither application role has administrative role attributes or membership.
+New tables and sequences do not automatically grant runtime access.
+Flyway's per-migration callback sets the search path to `public` so existing
+unqualified migrations continue to create application objects there. The
+administrator preinstalls `pgcrypto` before the migrator runs.
+
+| Object | Runtime privileges |
+| --- | --- |
+| `role`, `permission`, `role_permissions` | SELECT |
+| `tenant`, `users`, `user_roles` | SELECT, INSERT |
+| `membership_request` | SELECT, INSERT, DELETE |
+| `refresh_token` | SELECT, INSERT, UPDATE |
+| Sequences | None by default |
+
+Migration V9 revokes the previous broad grants for the configured runtime role
+and removes its automatic table and sequence grants. New migrations must grant
+only the privileges their application operations need. For example:
+
+```sql
+CREATE TABLE public.example_record (id UUID PRIMARY KEY);
+GRANT SELECT, INSERT ON TABLE public.example_record TO "${auth_runtime_role}";
+```
+
+The application validates the datasource role name before exposing it as the
+Flyway placeholder; it must be a lowercase PostgreSQL identifier containing
+only letters, digits, and underscores, starting with a letter or underscore.
+Grant sequence privileges explicitly when a new feature actually needs them.
+The V9 upgrade covers the previous AUTH-H1 layout; installations predating
+AUTH-H1 require the separate, untested upgrade procedure below.
+
+The callback runs before each migration. Transactional migration failures roll
+back transactional changes; non-transactional migrations can leave partial
+objects and failed history entries requiring manual investigation. Do not
+automatically repair or clean the database after a failure. The PostgreSQL
+Flyway configuration uses session-level advisory locks so non-transactional
+statements such as `CREATE INDEX CONCURRENTLY` can run.
+
+PostgreSQL initialization scripts run only on a fresh data directory. Existing
+volumes will not be provisioned automatically. For an existing installation
+with data that must be preserved, an administrator must first stop application
+writes and make and verify a backup. Then provision the distinct roles and
+`auth_flyway` schema, transfer ownership of the existing application objects
+and the Flyway history to the migrator, grant runtime access to existing tables
+and sequences, and configure the same default privileges as the initialization
+script. Move the existing Flyway history table into `auth_flyway`, preserving its
+rows and checksums, then verify privileges and run Flyway validation before
+restarting the application with the new credentials. Do not baseline an
+existing database or perform this upgrade without a tested recovery plan. This
+upgrade procedure has not been tested.
+
+The migrator credential remains available to the Spring Boot process because
+Flyway runs at startup. A compromised process can therefore use it; separating
+datasource credentials does not isolate the migrator from that process.
+
 Current migrations:
 
 - `V1__init_schema.sql`
@@ -543,6 +611,8 @@ Current migrations:
 - `V5__hash_refresh_tokens.sql`
 - `V6__composite_unique_user_email_tenant.sql`
 - `V7__add_membership_requests.sql`
+- `V8__simplify_rbac_model.sql`
+- `V9__restrict_runtime_privileges.sql`
 
 ---
 

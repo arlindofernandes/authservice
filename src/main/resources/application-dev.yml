@@ -4,6 +4,15 @@ spring:
     username: ${DB_USER}
     password: ${DB_PASSWORD}
 
+  flyway:
+    user: ${FLYWAY_USER}
+    password: ${FLYWAY_PASSWORD}
+    default-schema: auth_flyway
+    schemas: auth_flyway
+    create-schemas: false
+    postgresql:
+      transactional-lock: false
+
   data:
     redis:
       host: ${REDIS_HOST}

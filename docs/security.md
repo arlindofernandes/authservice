@@ -824,6 +824,7 @@ The current security model has the following limitations:
 - **Identity enumeration:** Public membership request responses may distinguish existing users from pending membership requests.
 - **Platform credentials:** Platform administration relies on a shared configured credential rather than individually authenticated platform administrator identities, preventing individual credential revocation and operator identification through this mechanism.
 - **Infrastructure availability:** Redis-dependent security controls follow a fail-closed policy for handled dependency failures, reducing service availability when required Redis operations cannot be completed.
+- **Database migration credentials:** Flyway uses a separate non-administrative owner role, but its credential is available to the application process during startup. Compromise of that process can expose migration privileges as well as runtime privileges.
 - **Protocol support:** Authentication uses a custom JWT-based model without OAuth2 Authorization Server or OpenID Connect provider support.
 
 ## 16. Related Documentation
