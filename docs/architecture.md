@@ -122,7 +122,7 @@ The diagram represents the conceptual data model and its primary entity relation
 
 | Entity | Responsibility |
 |---|---|
-| Tenant | Identity boundary identified by a unique slug |
+| Tenant | UUID identity boundary with an administrator-defined stable unique slug and a non-unique descriptive name |
 | User | Tenant-scoped identity and password hash |
 | Role | Global authorization role |
 | Permission | Named authorization capability |

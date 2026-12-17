@@ -1,12 +1,16 @@
 package com.auth.authservice;
 
 import com.auth.authservice.support.TestSecurityProperties;
+import com.auth.authservice.entity.Tenant;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.database.postgresql.PostgreSQLConfigurationExtension;
@@ -145,6 +149,41 @@ class PostgresLeastPrivilegeIntegrationTest {
     }
 
     @Test
+    void preservesTenantColumnConstraints() throws Exception {
+        assertThat(Tenant.class.getMethods()).noneMatch(method -> method.getName().equals("setId"));
+        assertThat(Tenant.class.getDeclaredField("slug").getAnnotation(jakarta.persistence.Column.class).updatable()).isFalse();
+        Tenant tenant = new Tenant();
+        tenant.setSlug("original");
+        assertThatThrownBy(() -> tenant.setSlug("changed")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> tenant.setSlug(null)).isInstanceOf(IllegalStateException.class);
+        assertThat(tenant.getSlug()).isEqualTo("original");
+        assertThatThrownBy(() -> {
+            try (var runtime = dataSource.getConnection(); var statement = runtime.createStatement()) {
+                statement.execute("UPDATE tenant SET id = gen_random_uuid()");
+            }
+        }).isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getSQLState()).isEqualTo("42501"));
+        assertThatThrownBy(() -> insertTenant(null, "valid-slug"))
+                .isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getSQLState()).isEqualTo("23502"));
+        assertThatThrownBy(() -> insertTenant("Valid name", null))
+                .isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getSQLState()).isEqualTo("23502"));
+        assertThatThrownBy(() -> insertTenant("x".repeat(256), "valid-slug"))
+                .isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getSQLState()).isEqualTo("22001"));
+        assertThatThrownBy(() -> insertTenant("Valid name", "x".repeat(256)))
+                .isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getSQLState()).isEqualTo("22001"));
+    }
+
+    private void insertTenant(String name, String slug) throws SQLException {
+        try (var runtime = dataSource.getConnection(); var insert = runtime.prepareStatement(
+                "INSERT INTO tenant(id, name, domain, slug) VALUES (?, ?, ?, ?)")) {
+            insert.setObject(1, UUID.randomUUID());
+            insert.setString(2, name);
+            insert.setString(3, "valid.test");
+            insert.setString(4, slug);
+            insert.executeUpdate();
+        }
+    }
+
+    @Test
     void rollsBackProvisioningWhenRoleCreationFails() throws Exception {
         var result = POSTGRES.execInContainer("sh", "-c",
                 "DB_USER=rollback_probe FLYWAY_USER=auth_migrator sh /docker-entrypoint-initdb.d/10-provision.sh");
@@ -210,7 +249,7 @@ class PostgresLeastPrivilegeIntegrationTest {
     void authenticatesAndRotatesTokensWithRuntimeRole() throws Exception {
         var registration = mvc.perform(post("/admin/tenants").header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(Map.of(
-                        "tenantName", "Privilege Test", "email", "admin@privilege.test", "password", "TestPassword123"))))
+                        "tenantName", "Privilege Test", "slug", "privilege-test", "email", "admin@privilege.test", "password", "TestPassword123"))))
                 .andExpect(status().isCreated()).andReturn();
         JsonNode registered = mapper.readTree(registration.getResponse().getContentAsString());
         assertThat(registered.required("accessToken").asText()).isNotBlank();
@@ -240,4 +279,66 @@ class PostgresLeastPrivilegeIntegrationTest {
                 .andExpect(status().isNoContent());
         mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
     }
+
+    @Test
+    void rejectsConcurrentSlugCollisionWithProblemDetails() throws Exception {
+        var executor = Executors.newFixedThreadPool(2);
+        try (var blocker = connect(MIGRATOR, MIGRATOR_PASSWORD);
+                var admin = connect("auth_admin", POSTGRES.getPassword())) {
+            blocker.setAutoCommit(false);
+            try {
+                try (var statement = blocker.createStatement()) {
+                    statement.execute("LOCK TABLE tenant IN SHARE MODE");
+                }
+                var first = executor.submit(() -> provisionConcurrentTenant("first@collision.test"));
+                var second = executor.submit(() -> provisionConcurrentTenant("second@collision.test"));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                boolean waiting = false;
+                while (System.nanoTime() < deadline) {
+                    int blocked = Integer.parseInt(scalar(admin, "SELECT count(*)::text FROM pg_stat_activity WHERE datname=current_database() "
+                            + "AND wait_event_type='Lock' AND lower(query) LIKE '%insert%tenant%'"));
+                    if (blocked >= 2) { waiting = true; break; }
+                    Thread.sleep(50);
+                }
+                assertThat(waiting).as("both tenant inserts must wait for the concurrent transaction").isTrue();
+                blocker.commit();
+                var responses = java.util.List.of(first.get(15, TimeUnit.SECONDS).getResponse(),
+                        second.get(15, TimeUnit.SECONDS).getResponse());
+                assertThat(responses).extracting(response -> response.getStatus()).containsExactlyInAnyOrder(201, 409);
+                var conflict = responses.stream().filter(response -> response.getStatus() == 409).findFirst().orElseThrow();
+                assertThat(conflict.getContentType()).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+                assertThat(mapper.readTree(conflict.getContentAsString()).required("code").asText()).isEqualTo("resource-conflict");
+                var success = responses.stream().filter(response -> response.getStatus() == 201).findFirst().orElseThrow();
+                assertThat(mapper.readTree(success.getContentAsString()).required("tenantSlug").asText()).isEqualTo("concurrent-collision");
+                assertThat(scalar(admin, "SELECT count(*)::text FROM tenant WHERE slug='concurrent-collision'")).isEqualTo("1");
+                assertThat(scalar(admin, "SELECT count(*)::text FROM users WHERE email IN ('first@collision.test','second@collision.test')"))
+                        .isEqualTo("1");
+                assertThat(scalar(admin, "SELECT count(*)::text FROM refresh_token r JOIN users u ON r.user_id=u.id "
+                        + "WHERE u.email IN ('first@collision.test','second@collision.test')")).isEqualTo("1");
+                assertThatThrownBy(() -> {
+                    try (var runtime = dataSource.getConnection(); var insert = runtime.prepareStatement(
+                            "INSERT INTO tenant(id, name, domain, slug) VALUES (?, ?, ?, ?)")) {
+                        insert.setObject(1, UUID.randomUUID());
+                        insert.setString(2, "Another tenant");
+                        insert.setString(3, "other.test");
+                        insert.setString(4, "concurrent-collision");
+                        insert.executeUpdate();
+                    }
+                }).isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getSQLState()).isEqualTo("23505"));
+            } finally {
+                blocker.rollback();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private org.springframework.test.web.servlet.MvcResult provisionConcurrentTenant(String email) throws Exception {
+        return mvc.perform(post("/admin/tenants")
+                .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("tenantName", "Concurrent Collision", "slug", "concurrent-collision",
+                        "email", email, "password", "TestPassword123")))).andReturn();
+    }
+
 }

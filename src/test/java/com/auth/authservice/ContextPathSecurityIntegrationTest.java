@@ -176,7 +176,7 @@ class ContextPathSecurityIntegrationTest {
         User user = new User();
         user.setEmail("user@acme.test");
         user.setPassword("unused");
-        user.setTenantId(tenantRepository.findByName("Acme").orElseThrow().getId());
+        user.setTenantId(tenantRepository.findBySlug("acme").orElseThrow().getId());
         user.setRoles(Set.of(roleRepository.findByName("USER").orElseThrow()));
         return jwtService.generateToken(userRepository.save(user));
     }
@@ -197,6 +197,7 @@ class ContextPathSecurityIntegrationTest {
         return objectMapper.writeValueAsString(Map.of(
                 "email", email,
                 "password", "AdminSecret123",
-                "tenantName", tenantName));
+                "tenantName", tenantName,
+                "slug", tenantName.toLowerCase(java.util.Locale.ROOT)));
     }
 }

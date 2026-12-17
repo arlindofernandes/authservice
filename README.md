@@ -115,7 +115,8 @@ Shared Database + Shared Schema + tenant_id
 ### Key Concepts
 
 - Each user belongs to a **tenant**.
-- Each tenant has a unique **slug** used during authentication.
+- Each tenant has an internal UUID and a stable, administrator-defined unique **slug** used during authentication.
+- Tenant names are descriptive and may be shared by different tenants.
 - Users are identified by their email within their tenant.
 - The same email address can exist in different tenants.
 - Users within the same tenant can have different email domains.
@@ -430,9 +431,20 @@ X-Admin-Token: <platform_admin_token>
 Creates a new tenant and its initial administrator. This endpoint is not public:
 the platform secret is required, the filter grants `ROLE_PLATFORM_ADMIN`, and
 the security configuration also requires that role. Store the secret in a secret
-manager in production. A request using an existing tenant name is rejected; use
-the membership-request flow to join that tenant. A tenant USER or tenant ADMIN
-access token alone cannot create tenants.
+manager in production. Tenant names may be repeated, but the administrator must
+choose a unique slug for each tenant. Tenant names must not be blank and are
+limited to 255 UTF-16 code units. Slugs must contain 1–255 lowercase ASCII
+letters or digits, with single hyphens only between segments. Slugs are not
+normalized or changed by the service. An existing slug, including one chosen
+concurrently, returns `409 resource-conflict`. The response includes the exact
+persisted slug as `tenantSlug` alongside the access and refresh tokens.
+
+The required `slug` request field replaces automatic slug generation and is a
+breaking change for previous provisioning clients; they must supply a slug.
+Existing tenant slugs are not changed. Use the membership-request flow to join
+an existing tenant by its slug. A tenant USER or tenant ADMIN access token alone
+cannot create tenants. For example, two tenants may both be named `Empresa A`
+while using distinct slugs such as `empresa-a` and `empresa-a-north`.
 
 Example:
 
@@ -440,7 +452,8 @@ Example:
 {
   "email": "admin@empresa.com",
   "password": "Password123",
-  "tenantName": "Empresa A"
+  "tenantName": "Empresa A",
+  "slug": "empresa-a"
 }
 ```
 

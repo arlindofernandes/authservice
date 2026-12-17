@@ -121,9 +121,6 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(get("/test/email-conflict"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("email-already-registered"));
-        mockMvc.perform(get("/test/tenant-conflict"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("tenant-already-exists"));
         mockMvc.perform(get("/test/membership-conflict"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("membership-request-already-exists"));
@@ -198,11 +195,6 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/email-conflict")
         void emailConflict() {
             throw new EmailAlreadyRegisteredException();
-        }
-
-        @GetMapping("/tenant-conflict")
-        void tenantConflict() {
-            throw new TenantAlreadyExistsException();
         }
 
         @GetMapping("/membership-conflict")

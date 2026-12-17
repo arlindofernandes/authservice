@@ -144,13 +144,19 @@ class AuthenticationIntegrationTest {
 
         private JsonNode register(@NonNull String email, @NonNull String password, @NonNull String tenantName)
                         throws Exception {
+                return register(email, password, tenantName, tenantName.toLowerCase(java.util.Locale.ROOT));
+        }
+
+        private JsonNode register(@NonNull String email, @NonNull String password, @NonNull String tenantName,
+                        @NonNull String slug) throws Exception {
                 MvcResult result = mockMvc.perform(post("/admin/tenants")
                                 .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
                                 .contentType("application/json")
                                 .content(requireNonNull(objectMapper.writeValueAsString(Map.of(
                                                 "email", email,
                                                 "password", password,
-                                                "tenantName", tenantName)))))
+                                                "tenantName", tenantName,
+                                                "slug", slug)))))
                                 .andExpect(status().isCreated())
                                 .andReturn();
                 return objectMapper.readTree(result.getResponse().getContentAsString());
@@ -217,20 +223,127 @@ class AuthenticationIntegrationTest {
         }
 
         @Test
-        void preventsRegistrationInAnExistingTenant() throws Exception {
-                register(
-                                "admin@company.test",
-                                "Password123",
-                                "Acme");
+        void createsSeparateTenantsWithTheSameNameAndIsolatesAuthentication() throws Exception {
+                JsonNode first = register("admin@company.test", "Password123", "Acme", "acme");
+                JsonNode second = register("admin@company.test", "OtherPassword123", "Acme", "acme-2");
+                assertThat(first.required("tenantSlug").asText()).isEqualTo("acme");
+                assertThat(second.required("tenantSlug").asText()).isEqualTo("acme-2");
 
-                mockMvc.perform(post("/admin/tenants")
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tenant WHERE name = ?", Integer.class, "Acme"))
+                                .isEqualTo(2);
+                assertThat(jdbcTemplate.queryForList("SELECT slug FROM tenant WHERE name = ? ORDER BY slug", String.class, "Acme"))
+                                .containsExactly("acme", "acme-2");
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT tenant_id) FROM users WHERE email = ?",
+                                Integer.class, "admin@company.test")).isEqualTo(2);
+                login("acme", "admin@company.test", "Password123", status().isOk());
+                login("acme-2", "admin@company.test", "OtherPassword123", status().isOk());
+                login("acme", "admin@company.test", "OtherPassword123", status().isUnauthorized());
+        }
+
+        @Test
+        void rejectsBlankTenantNameAndSlug() throws Exception {
+                MvcResult name = mockMvc.perform(post("/admin/tenants")
                                 .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
-                                .contentType(requireNonNull(MediaType.APPLICATION_JSON))
-                                .content(requireNonNull(objectMapper.writeValueAsString(Map.of(
-                                                "email", "admin@company.test",
-                                                "password", "Password123",
-                                                "tenantName", "Acme")))))
-                                .andExpect(status().isConflict());
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("tenantName", " ",
+                                                "email", "admin@blank.test", "password", "Password123", "slug", "blank"))))
+                                .andExpect(status().isBadRequest()).andReturn();
+                assertProblemCode(name, "validation-error");
+                MvcResult slug = mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("tenantSlug", " ",
+                                                "email", "admin@blank.test", "password", "Password123"))))
+                                .andExpect(status().isBadRequest()).andReturn();
+                assertProblemCode(slug, "validation-error");
+        }
+
+        @Test
+        void rejectsMissingEmptyAndOverlongTenantNamesBeforePersistence() throws Exception {
+                for (Map<String, String> body : java.util.List.of(
+                                Map.of("email", "admin@validation.test", "password", "Password123", "slug", "valid"),
+                                Map.of("email", "admin@validation.test", "password", "Password123", "tenantName", "", "slug", "valid"),
+                                Map.of("email", "admin@validation.test", "password", "Password123", "tenantName", "x".repeat(256), "slug", "valid"))) {
+                        MvcResult result = mockMvc.perform(post("/admin/tenants")
+                                        .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content(objectMapper.writeValueAsString(body)))
+                                        .andExpect(status().isBadRequest()).andReturn();
+                        assertProblemCode(result, "validation-error");
+                        assertThat(objectMapper.readTree(result.getResponse().getContentAsString())
+                                        .path("fieldErrors").hasNonNull("tenantName")).isTrue();
+                }
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tenant", Integer.class)).isZero();
+        }
+
+        @Test
+        void provisionsExplicitSlugAndNameAtTheLengthLimit() throws Exception {
+                String name = "n".repeat(255);
+                String slug = "s".repeat(255);
+                JsonNode response = register("admin@long-name.test", "Password123", name, slug);
+                assertThat(response.required("tenantSlug").asText()).isEqualTo(slug);
+                assertThat(jdbcTemplate.queryForObject("SELECT slug FROM tenant WHERE name = ?", String.class, name))
+                                .isEqualTo(slug);
+        }
+
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.NullAndEmptySource
+        @org.junit.jupiter.params.provider.ValueSource(strings = {" ", "Upper", "a_b", "a--b", "-start", "end-", "a.b", "café", "a b"})
+        void rejectsInvalidProvisioningSlugs(String slug) throws Exception {
+                var body = new java.util.HashMap<String, Object>();
+                body.put("tenantName", "Valid name");
+                body.put("email", "admin@invalid-slug.test");
+                body.put("password", "Password123");
+                body.put("slug", slug);
+                MvcResult result = mockMvc.perform(post("/admin/tenants")
+                                .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
+                                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))
+                                .andExpect(status().isBadRequest()).andReturn();
+                assertProblemCode(result, "validation-error");
+                assertThat(objectMapper.readTree(result.getResponse().getContentAsString()).path("fieldErrors").hasNonNull("slug"))
+                                .isTrue();
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tenant", Integer.class)).isZero();
+        }
+
+        @Test
+        void rejectsMissingAndOverlongProvisioningSlugs() throws Exception {
+                for (Map<String, String> body : java.util.List.of(
+                                Map.of("tenantName", "Valid", "email", "admin@missing.test", "password", "Password123"),
+                                Map.of("tenantName", "Valid", "email", "admin@missing.test", "password", "Password123", "slug", "s".repeat(256)))) {
+                        MvcResult result = mockMvc.perform(post("/admin/tenants")
+                                        .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
+                                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))
+                                        .andExpect(status().isBadRequest()).andReturn();
+                        assertProblemCode(result, "validation-error");
+                        assertThat(objectMapper.readTree(result.getResponse().getContentAsString()).path("fieldErrors").hasNonNull("slug"))
+                                        .isTrue();
+                }
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tenant", Integer.class)).isZero();
+        }
+
+        @Test
+        void rejectsDuplicateSlugForDifferentAndMatchingNames() throws Exception {
+                register("first@conflict.test", "Password123", "First", "shared");
+                for (String name : java.util.List.of("First", "Different")) {
+                        MvcResult result = mockMvc.perform(post("/admin/tenants")
+                                        .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
+                                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
+                                                        "tenantName", name, "slug", "shared", "email", "other@conflict.test", "password", "Password123"))))
+                                        .andExpect(status().isConflict()).andReturn();
+                        assertProblemCode(result, "resource-conflict");
+                }
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tenant WHERE slug='shared'", Integer.class)).isEqualTo(1);
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users WHERE email='other@conflict.test'", Integer.class)).isZero();
+        }
+
+        @Test
+        void preservesLoginAndMembershipForLegacySlugOutsideNewPattern() throws Exception {
+                register("admin@legacy.test", "Password123", "Legacy", "legacy-seed");
+                assertThat(jdbcTemplate.update("UPDATE tenant SET slug = ? WHERE slug = ?", "legacy_slug", "legacy-seed"))
+                                .isEqualTo(1);
+                login("legacy_slug", "admin@legacy.test", "Password123", status().isOk());
+                mockMvc.perform(post("/auth/membership-requests").contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("tenantSlug", "legacy_slug",
+                                                "email", "member@legacy.test", "password", "Password123"))))
+                                .andExpect(status().isAccepted());
         }
 
         @Test
@@ -280,9 +393,10 @@ class AuthenticationIntegrationTest {
         void matchesDocumentedSuccessContractsAcrossProductionEndpoints() throws Exception {
                 JsonNode api = openApi();
                 MvcResult created = mockMvc.perform(post("/admin/tenants").header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
-                                .contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"admin@acme.test\",\"password\":\"AdminSecret123\",\"tenantName\":\"Acme\"}"))
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"admin@acme.test\",\"password\":\"AdminSecret123\",\"tenantName\":\"Acme\",\"slug\":\"acme\"}"))
                                 .andReturn();
-                JsonNode registration = assertDocumentedJson(api, "/admin/tenants", "post", created, 201, "AuthResponse");
+                JsonNode registration = assertDocumentedJson(api, "/admin/tenants", "post", created, 201, "TenantProvisioningResponse");
+                assertThat(registration.path("tenantSlug").asText()).isEqualTo("acme");
                 MvcResult login = mockMvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"tenantSlug\":\"acme\",\"email\":\"admin@acme.test\",\"password\":\"AdminSecret123\"}")).andReturn();
                 JsonNode tokens = assertDocumentedJson(api, "/auth/login", "post", login, 200, "AuthResponse");
@@ -388,7 +502,7 @@ class AuthenticationIntegrationTest {
                 assertThat(api.path("paths").path(path).path(method).path("responses").path(Integer.toString(status))
                                 .at("/content/application~1json/schema/$ref").asText()).isEqualTo("#/components/schemas/" + schemaName);
                 JsonNode body = objectMapper.readTree(result.getResponse().getContentAsString());
-                if ("AuthResponse".equals(schemaName)) {
+                if ("AuthResponse".equals(schemaName) || "TenantProvisioningResponse".equals(schemaName)) {
                         for (String field : java.util.List.of("accessToken", "refreshToken", "tokenType")) {
                                 assertThat(body.path(field).isTextual()).isTrue();
                                 assertThat(body.path(field).asText()).isNotBlank();
@@ -443,7 +557,7 @@ class AuthenticationIntegrationTest {
                                 Map.of("400", "BadRequest", "401", "Unauthorized", "409", "Conflict", "429", "TooManyRequests", "500", "InternalServerError", "503", "ServiceUnavailable"));
                 assertOperation(api, "/auth/logout", "post", "204", "RefreshRequest", null, "bearerAuth",
                                 Map.of("400", "BadRequest", "401", "Unauthorized", "500", "InternalServerError", "503", "ServiceUnavailable"));
-                assertOperation(api, "/admin/tenants", "post", "201", "RegisterRequest", "AuthResponse", "platformAdminToken",
+                assertOperation(api, "/admin/tenants", "post", "201", "RegisterRequest", "TenantProvisioningResponse", "platformAdminToken",
                                 Map.of("400", "BadRequest", "401", "Unauthorized", "409", "Conflict", "429", "TooManyRequests", "500", "InternalServerError", "503", "ServiceUnavailable"));
                 assertOperation(api, "/tenants/membership-requests", "get", "200", null, null, "bearerAuth",
                                 Map.of("401", "Unauthorized", "403", "Forbidden", "500", "InternalServerError", "503", "ServiceUnavailable"));
@@ -511,6 +625,17 @@ class AuthenticationIntegrationTest {
                 JsonNode api = objectMapper.readTree(mockMvc.perform(get("/v3/api-docs"))
                                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
                 JsonNode schemas = api.at("/components/schemas");
+                assertThat(schemas.at("/RegisterRequest/properties/tenantName/maxLength").asInt()).isEqualTo(255);
+                assertThat(schemas.at("/RegisterRequest/properties/slug/maxLength").asInt()).isEqualTo(255);
+                assertThat(schemas.at("/RegisterRequest/properties/slug/pattern").asText())
+                                .isEqualTo("^[a-z0-9]+(?:-[a-z0-9]+)*$");
+                assertThat(objectMapper.convertValue(schemas.at("/RegisterRequest/required"), String[].class)).contains("slug", "tenantName");
+                assertThat(objectMapper.convertValue(schemas.at("/TenantProvisioningResponse/required"), String[].class))
+                                .containsExactlyInAnyOrder("accessToken", "refreshToken", "tokenType", "expiresIn", "tenantSlug");
+                assertThat(api.at("/paths/~1admin~1tenants/post/description").asText())
+                                .contains("Tenant names may be repeated", "unique slug", "resource-conflict");
+                assertThat(api.at("/paths/~1admin~1tenants/post/responses/409/$ref").asText())
+                                .isEqualTo("#/components/responses/Conflict");
                 JsonNode auth = schemas.path("AuthResponse");
                 assertThat(objectMapper.convertValue(auth.path("required"), String[].class))
                                 .containsExactlyInAnyOrder("accessToken", "refreshToken", "tokenType", "expiresIn");
@@ -556,12 +681,21 @@ class AuthenticationIntegrationTest {
                 JsonNode registration = register("admin@acme.test", "AdminSecret123", "Acme");
                 JsonNode login = login("acme", "admin@acme.test", "AdminSecret123", status().isOk());
                 JsonNode rotated = refresh(login.required("refreshToken").asText(), status().isOk());
+                assertThat(registration.required("tenantSlug").asText()).isEqualTo("acme");
+                assertThat(login.has("tenantSlug")).isFalse();
+                assertThat(rotated.has("tenantSlug")).isFalse();
+                assertThat(registration.size()).isEqualTo(5);
+                assertThat(login.size()).isEqualTo(4);
+                assertThat(rotated.size()).isEqualTo(4);
                 for (JsonNode response : java.util.List.of(registration, login, rotated)) {
                         assertThat(response.path("accessToken").asText()).isNotBlank();
                         assertThat(response.path("refreshToken").asText()).isNotBlank();
                         assertThat(response.path("tokenType").asText()).isEqualTo("Bearer");
                         assertThat(response.path("expiresIn").isIntegralNumber()).isTrue();
                         assertThat(response.path("expiresIn").asLong()).isEqualTo(900);
+                        assertThat(io.jsonwebtoken.Jwts.parserBuilder().setSigningKey(jwtPublicKey()).build()
+                                        .parseClaimsJws(response.path("accessToken").asText()).getBody())
+                                        .doesNotContainKey("tenantSlug");
                 }
         }
 
@@ -629,17 +763,33 @@ class AuthenticationIntegrationTest {
         }
 
         @Test
-        void preventsRegistrationInAnExistingTenantWithAnotherEmailDomain() throws Exception {
+        void createsSeparateTenantsWithTheSameNameAndDifferentEmailDomains() throws Exception {
                 register("admin@acme.test", "AdminSecret123", "Acme");
+                register("user@gmail.com", "UserSecret123", "Acme", "acme-2");
+                assertThat(jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT id) FROM tenant WHERE name = ?",
+                                Integer.class, "Acme")).isEqualTo(2);
+                login("acme-2", "user@gmail.com", "UserSecret123", status().isOk());
+                login("acme", "user@gmail.com", "UserSecret123", status().isUnauthorized());
+        }
 
-                mockMvc.perform(post("/admin/tenants")
-                                .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN)
-                                .contentType(requireNonNull(MediaType.APPLICATION_JSON))
-                                .content(requireNonNull(objectMapper.writeValueAsString(Map.of(
-                                                "email", "user@gmail.com",
-                                                "password", "UserSecret123",
-                                                "tenantName", "Acme")))))
-                                .andExpect(status().isConflict());
+        @Test
+        void keepsMembershipRequestsIsolatedWhenTenantNamesMatch() throws Exception {
+                JsonNode first = register("first@acme.test", "Password123", "Acme");
+                JsonNode second = register("second@acme.test", "Password123", "Acme", "acme-2");
+                MvcResult submitted = mockMvc.perform(post("/auth/membership-requests")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(Map.of("tenantSlug", "acme-2",
+                                                "email", "member@acme.test", "password", "Password123"))))
+                                .andExpect(status().isAccepted()).andReturn();
+                String requestId = objectMapper.readTree(submitted.getResponse().getContentAsString()).required("id").asText();
+                mockMvc.perform(post("/tenants/membership-requests/{id}/approve", requestId)
+                                .header("Authorization", "Bearer " + first.required("accessToken").asText()))
+                                .andExpect(status().isNotFound());
+                mockMvc.perform(post("/tenants/membership-requests/{id}/approve", requestId)
+                                .header("Authorization", "Bearer " + second.required("accessToken").asText()))
+                                .andExpect(status().isNoContent());
+                login("acme-2", "member@acme.test", "Password123", status().isOk());
+                login("acme", "member@acme.test", "Password123", status().isUnauthorized());
         }
 
         @Test

@@ -16,7 +16,7 @@ class RateLimitRedisUnavailableIntegrationTest {
   var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
   var registration = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/admin/tenants"))
     .header("X-Admin-Token", TestSecurityProperties.PLATFORM_ADMIN_TOKEN).header("Content-Type", "application/json")
-    .POST(HttpRequest.BodyPublishers.ofString("{\"email\":\"admin@acme.test\",\"password\":\"AdminSecret123\",\"tenantName\":\"Acme\"}"))
+    .POST(HttpRequest.BodyPublishers.ofString("{\"email\":\"admin@acme.test\",\"password\":\"AdminSecret123\",\"tenantName\":\"Acme\",\"slug\":\"acme\"}"))
     .build(), HttpResponse.BodyHandlers.ofString());
   assertThat(registration.statusCode()).isEqualTo(201);
   String accessToken = mapper.readTree(registration.body()).required("accessToken").asText();

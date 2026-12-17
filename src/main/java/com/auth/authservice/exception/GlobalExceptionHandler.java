@@ -169,14 +169,6 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "The email is already registered for this tenant.", request, Map.of());
     }
 
-    @ExceptionHandler(TenantAlreadyExistsException.class)
-    public ResponseEntity<ProblemDetail> handleTenantAlreadyExists(
-            TenantAlreadyExistsException exception,
-            HttpServletRequest request) {
-        return problem(HttpStatus.CONFLICT, "tenant-already-exists", "Tenant already exists",
-                "A tenant with this name already exists.", request, Map.of());
-    }
-
     @ExceptionHandler(MembershipRequestAlreadyExistsException.class)
     public ResponseEntity<ProblemDetail> handleMembershipRequestAlreadyExists(
             MembershipRequestAlreadyExistsException exception,

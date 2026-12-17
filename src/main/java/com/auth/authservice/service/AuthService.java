@@ -1,6 +1,5 @@
 package com.auth.authservice.service;
 
-import java.text.Normalizer;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -16,11 +15,11 @@ import com.auth.authservice.dto.AuthResponse;
 import com.auth.authservice.dto.LoginRequest;
 import com.auth.authservice.dto.RefreshRequest;
 import com.auth.authservice.dto.RegisterRequest;
+import com.auth.authservice.dto.TenantProvisioningResponse;
 import com.auth.authservice.entity.Role;
 import com.auth.authservice.entity.Tenant;
 import com.auth.authservice.entity.User;
 import com.auth.authservice.exception.InvalidCredentialsException;
-import com.auth.authservice.exception.TenantAlreadyExistsException;
 import com.auth.authservice.repository.RoleRepository;
 import com.auth.authservice.repository.TenantRepository;
 import com.auth.authservice.repository.UserRepository;
@@ -67,19 +66,15 @@ public class AuthService {
         }
 
         @Transactional
-        public AuthResponse register(RegisterRequest request) {
+        public TenantProvisioningResponse register(RegisterRequest request) {
 
                 String domain = request.getEmail().substring(request.getEmail().indexOf("@") + 1);
-                if (tenantRepository.findByName(request.getTenantName()).isPresent()) {
-                        throw new TenantAlreadyExistsException();
-                }
-
                 // Registration bootstraps a new tenant. Joining an existing tenant
                 // must use the membership request and administrator approval flow.
                 Tenant tenant = new Tenant();
                 tenant.setName(request.getTenantName());
                 tenant.setDomain(domain);
-                tenant.setSlug(generateUniqueSlug(request.getTenantName()));
+                tenant.setSlug(request.getSlug());
 
                 tenantRepository.save(tenant);
                 Role role = roleRepository.findByName("ADMIN")
@@ -97,11 +92,12 @@ public class AuthService {
 
                 String refreshToken = refreshTokenService.createRefreshToken(user);
 
-                return new AuthResponse(
+                return new TenantProvisioningResponse(
                                 accessToken,
                                 refreshToken,
                                 "Bearer",
-                                expiration);
+                                expiration,
+                                tenant.getSlug());
         }
 
         public AuthResponse login(LoginRequest request) {
@@ -143,31 +139,6 @@ public class AuthService {
                 } finally {
                         TenantContext.clear();
                 }
-        }
-
-        private String generateUniqueSlug(String tenantName) {
-
-                String normalized = Normalizer.normalize(
-                                tenantName.trim().toLowerCase(Locale.ROOT),
-                                Normalizer.Form.NFD);
-
-                String baseSlug = normalized
-                                .replaceAll("\\p{M}", "")
-                                .replaceAll("[^a-z0-9]+", "-")
-                                .replaceAll("^-|-$", "");
-
-                if (baseSlug.isBlank()) {
-                        baseSlug = "tenant";
-                }
-
-                String slug = baseSlug;
-                int suffix = 2;
-
-                while (tenantRepository.findBySlug(slug).isPresent()) {
-                        slug = baseSlug + "-" + suffix++;
-                }
-
-                return slug;
         }
 
         public AuthResponse refreshToken(RefreshRequest request) {
