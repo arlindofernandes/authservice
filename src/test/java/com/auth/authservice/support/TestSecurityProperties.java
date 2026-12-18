@@ -17,6 +17,8 @@ public final class TestSecurityProperties {
     }
 
     public static void register(DynamicPropertyRegistry registry) {
+        registry.add("spring.data.redis.username", () -> "auth_app");
+        registry.add("spring.data.redis.password", () -> TestRedisContainer.RUNTIME_PASSWORD);
         registry.add("jwt.private-key", () -> PRIVATE_KEY);
         registry.add("jwt.public-key", () -> PUBLIC_KEY);
         registry.add("jwt.issuer", () -> "auth-service-test");
@@ -26,8 +28,13 @@ public final class TestSecurityProperties {
         registry.add("admin.registration.token", () -> PLATFORM_ADMIN_TOKEN);
     }
 
-    public static String privateKey() { return PRIVATE_KEY; }
-    public static String publicKey() { return PUBLIC_KEY; }
+    public static String privateKey() {
+        return PRIVATE_KEY;
+    }
+
+    public static String publicKey() {
+        return PUBLIC_KEY;
+    }
 
     private static KeyPair generateKeyPair() {
         try {

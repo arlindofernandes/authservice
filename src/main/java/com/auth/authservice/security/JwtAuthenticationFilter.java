@@ -4,13 +4,14 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.UUID;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.data.redis.RedisSystemException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
-import org.jspecify.annotations.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -89,7 +90,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     writeInvalidToken(response, request);
                     return;
                 }
-            } catch (DataAccessResourceFailureException | TransientDataAccessResourceException | QueryTimeoutException e) {
+            } catch (DataAccessResourceFailureException | TransientDataAccessResourceException
+                    | QueryTimeoutException | RedisSystemException e) {
                 writeAuthenticationServiceUnavailable(response, request);
                 return;
             }

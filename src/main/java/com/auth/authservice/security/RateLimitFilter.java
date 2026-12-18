@@ -1,28 +1,30 @@
 package com.auth.authservice.security;
 
 import java.io.IOException;
-import java.net.URI;
 import java.net.InetAddress;
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 
-import org.springframework.dao.DataAccessException;
+import org.jspecify.annotations.NonNull;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.data.redis.RedisSystemException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
-import org.jspecify.annotations.NonNull;
-import org.springframework.http.HttpMethod;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
-
 import com.auth.authservice.exception.ProblemDetailFactory;
 import com.auth.authservice.exception.ProblemDetailResponseWriter;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -69,7 +71,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         try {
-            if (!rateLimitService.isAllowed(limit.bucket(), normalizedClientAddress(request.getRemoteAddr()), limit.maxRequests(), limit.window())) {
+            if (!rateLimitService.isAllowed(limit.bucket(), normalizedClientAddress(request.getRemoteAddr()),
+                    limit.maxRequests(), limit.window())) {
                 Counter.builder("auth.rate_limit.rejected").tag("operation", limit.bucket()).register(meterRegistry)
                         .increment();
                 if (!response.isCommitted()) {
@@ -79,7 +82,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
                         "rate-limit-exceeded", "Too many requests", "Too many requests. Try again later.");
                 return;
             }
-        } catch (DataAccessException exception) {
+        } catch (DataAccessResourceFailureException | TransientDataAccessResourceException
+                | QueryTimeoutException | RedisSystemException exception) {
             Counter.builder("auth.rate_limit.errors").tag("operation", limit.bucket()).register(meterRegistry)
                     .increment();
             writeProblem(request, response, HttpStatus.SERVICE_UNAVAILABLE,
@@ -101,7 +105,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private String normalizedClientAddress(String address) {
-        if (address == null) return "invalid-client-address";
+        if (address == null)
+            return "invalid-client-address";
         String literal = address.replace("[", "").replace("]", "");
         if (!isIpv4Literal(literal) && !(literal.contains(":") && literal.matches("[0-9A-Fa-f:.]+"))) {
             return "invalid-client-address";
@@ -115,11 +120,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private boolean isIpv4Literal(String value) {
         String[] octets = value.split("\\.", -1);
-        if (octets.length != 4) return false;
+        if (octets.length != 4)
+            return false;
         for (String octet : octets) {
             try {
                 if (octet.isEmpty() || (octet.length() > 1 && octet.startsWith("0"))
-                        || Integer.parseInt(octet) > 255) return false;
+                        || Integer.parseInt(octet) > 255)
+                    return false;
             } catch (NumberFormatException exception) {
                 return false;
             }

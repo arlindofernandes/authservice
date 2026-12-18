@@ -386,6 +386,9 @@ FLYWAY_PASSWORD=<migration password>
 
 REDIS_HOST=redis
 REDIS_PORT=6379
+REDIS_USERNAME=auth_app
+REDIS_PASSWORD=<runtime Redis password>
+REDIS_ADMIN_PASSWORD=<independent Redis administrator password>
 
 JWT_PRIVATE_KEY=<Base64 PKCS#8 RSA private key>
 JWT_PUBLIC_KEY=<Base64 X.509 RSA public key>
@@ -399,6 +402,27 @@ ADMIN_REGISTRATION_TOKEN=<long random platform administrator token>
 `DB_URL`, `REDIS_HOST` and `REDIS_PORT` use Docker Compose internal networking.
 For a local process started outside Docker, use `localhost` instead. The
 application runs Flyway automatically at startup after PostgreSQL becomes healthy.
+
+Redis uses ACL identities `auth_app` and `redis_admin`. Provide distinct, nonempty
+passwords in the local `.env`; only the runtime password is passed to AuthService.
+The Redis container generates a mode-600 ACL file containing password hashes in
+temporary storage before starting as the `redis` user. Its authenticated health
+check uses `auth_app`. The runtime is restricted to `token-blacklist:*` and
+`rate-limit:*`; it cannot administer Redis. The data volume is named `redis_data`,
+with AOF (`appendfsync everysec`) and RDB snapshots enabled. Redis has no
+published host port. The `redis:7.4.8` tag specifies a patch version but remains
+mutable unless pinned by image digest. Redis traffic inside the Compose network
+does not use TLS.
+
+For the local test environment upgrade, stop AuthService, identify the exact
+existing Redis container and anonymous volume, verify that neither is shared,
+then remove only those Redis resources. Start the new Redis with the named volume,
+check both identities and the authenticated health check, start AuthService, and
+have test clients log in again. Do not apply this discard procedure to production:
+lost blacklist entries can permit acceptance of still-valid JWTs that were
+previously revoked. Production upgrades require state preservation or coordinated
+token invalidation. Rotating Redis credentials requires reprovisioning the ACL
+file and restarting the affected services with matching runtime credentials.
 
 ---
 

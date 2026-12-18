@@ -17,8 +17,8 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
+import com.auth.authservice.support.TestRedisContainer;
 import com.auth.authservice.support.TestSecurityProperties;
 
 @Testcontainers
@@ -28,16 +28,37 @@ import com.auth.authservice.support.TestSecurityProperties;
         "server.tomcat.remoteip.trusted-proxies=^$" })
 class RemoteIpValveUntrustedPeerIntegrationTest {
     @SuppressWarnings("resource")
-    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine").withDatabaseName("remoteip-untrusted").withUsername("auth").withPassword("auth");
-    @SuppressWarnings("resource")
-    @Container static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379);
-    @LocalServerPort int port;
-    @DynamicPropertySource static void properties(DynamicPropertyRegistry r) { TestSecurityProperties.register(r); r.add("spring.datasource.url", POSTGRES::getJdbcUrl); r.add("spring.datasource.username", POSTGRES::getUsername); r.add("spring.datasource.password", POSTGRES::getPassword); r.add("spring.data.redis.host", REDIS::getHost); r.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379)); }
-    @Test void untrustedPeerIgnoresSpoofedForwardedAddresses() throws Exception {
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withDatabaseName("remoteip-untrusted").withUsername("auth").withPassword("auth");
+    @Container
+    static final GenericContainer<?> REDIS = TestRedisContainer.create();
+    @LocalServerPort
+    int port;
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry r) {
+        TestSecurityProperties.register(r);
+        r.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        r.add("spring.datasource.username", POSTGRES::getUsername);
+        r.add("spring.datasource.password", POSTGRES::getPassword);
+        r.add("spring.data.redis.host", REDIS::getHost);
+        r.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+    }
+
+    @Test
+    void untrustedPeerIgnoresSpoofedForwardedAddresses() throws Exception {
         assertThat(call("203.0.113.1").statusCode()).isNotEqualTo(429);
         assertThat(call("203.0.113.2").statusCode()).isNotEqualTo(429);
-        for (int i=0;i<3;i++) call("203.0.113." + (10+i));
+        for (int i = 0; i < 3; i++)
+            call("203.0.113." + (10 + i));
         assertThat(call("198.51.100.1").statusCode()).isEqualTo(429);
     }
-    private HttpResponse<String> call(String xff) throws Exception { return HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/auth/login")).header("Content-Type","application/json").header("X-Forwarded-For",xff).POST(HttpRequest.BodyPublishers.ofString("{}")).build(),HttpResponse.BodyHandlers.ofString()); }
+
+    private HttpResponse<String> call(String xff) throws Exception {
+        return HttpClient.newHttpClient()
+                .send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/auth/login"))
+                        .header("Content-Type", "application/json").header("X-Forwarded-For", xff)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
+    }
 }

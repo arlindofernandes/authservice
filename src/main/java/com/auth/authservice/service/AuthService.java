@@ -4,6 +4,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.AuthenticationException;
@@ -20,6 +21,7 @@ import com.auth.authservice.entity.Role;
 import com.auth.authservice.entity.Tenant;
 import com.auth.authservice.entity.User;
 import com.auth.authservice.exception.InvalidCredentialsException;
+import com.auth.authservice.exception.RedisBlacklistUnavailableException;
 import com.auth.authservice.repository.RoleRepository;
 import com.auth.authservice.repository.TenantRepository;
 import com.auth.authservice.repository.UserRepository;
@@ -156,6 +158,7 @@ public class AuthService {
                                 expiration);
         }
 
+        @Transactional
         public void logout(
                         HttpServletRequest request,
                         String email,
@@ -180,7 +183,11 @@ public class AuthService {
                 long remainingTime = jwtService.getRemainingTime(accessToken);
 
                 if (remainingTime > 0) {
-                        tokenBlacklistService.blacklistToken(accessToken, remainingTime);
+                        try {
+                                tokenBlacklistService.blacklistToken(accessToken, remainingTime);
+                        } catch (DataAccessException exception) {
+                                throw new RedisBlacklistUnavailableException();
+                        }
                 }
         }
 

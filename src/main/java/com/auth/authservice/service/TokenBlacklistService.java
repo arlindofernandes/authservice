@@ -1,9 +1,9 @@
 package com.auth.authservice.service;
 
-import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.HexFormat;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -35,15 +35,7 @@ public class TokenBlacklistService {
             return false;
         }
 
-        Boolean hashedKeyExists = redisTemplate.hasKey(redisKey(token));
-        if (Boolean.TRUE.equals(hashedKeyExists)) {
-            return true;
-        }
-
-        // Legacy entries expire with the access-token TTL. Read them only to prevent a
-        // revoked token created before the key-format migration from becoming valid again.
-        Boolean legacyKeyExists = redisTemplate.hasKey(token);
-        return Boolean.TRUE.equals(legacyKeyExists);
+        return Boolean.TRUE.equals(redisTemplate.hasKey(redisKey(token)));
     }
 
     private String redisKey(String token) {

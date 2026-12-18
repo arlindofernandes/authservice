@@ -10,17 +10,15 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
+import com.auth.authservice.support.TestRedisContainer;
 import com.auth.authservice.support.TestSecurityProperties;
 
 /** Exercises Tomcat's RemoteIpValve through an actual HTTP connector. */
@@ -32,11 +30,12 @@ import com.auth.authservice.support.TestSecurityProperties;
 @Testcontainers
 class RemoteIpValveIntegrationTest {
     @SuppressWarnings("resource")
-    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
             .withDatabaseName("authservice-remoteip").withUsername("auth").withPassword("auth");
-    @SuppressWarnings("resource")
-    @Container static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
-            .withExposedPorts(6379);
+
+    @Container
+    static final GenericContainer<?> REDIS = TestRedisContainer.create();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -47,9 +46,9 @@ class RemoteIpValveIntegrationTest {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
     }
+
     @LocalServerPort
     private int port;
-    @Autowired private StringRedisTemplate redisTemplate;
 
     private final HttpClient client = HttpClient.newHttpClient();
 
@@ -86,7 +85,7 @@ class RemoteIpValveIntegrationTest {
         assertThat(login("", null).statusCode()).isNotEqualTo(429);
         assertThat(login("arbitrary-value", null).statusCode()).isNotEqualTo(429);
         assertThat(login("203.0.113.60, 203.0.113.61", null).statusCode()).isNotEqualTo(429);
-        assertThat(redisTemplate.keys("rate-limit:login:*")).allMatch(key -> !key.contains("arbitrary-value"));
+        assertThat(TestRedisContainer.keys(REDIS, "rate-limit:login:*")).doesNotContain("arbitrary-value");
     }
 
     @Test
@@ -107,14 +106,15 @@ class RemoteIpValveIntegrationTest {
         assertThat(login("2001:db8::70", null).statusCode()).isEqualTo(429);
     }
 
-
     private HttpResponse<String> login(String forwardedFor, String forwarded) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/auth/login"))
                 .header("Content-Type", "application/json")
                 .header("X-Real-IP", "198.51.100.250")
                 .POST(HttpRequest.BodyPublishers.ofString("{}"));
-        if (forwardedFor != null) request.header("X-Forwarded-For", forwardedFor);
-        if (forwarded != null) request.header("Forwarded", forwarded);
+        if (forwardedFor != null)
+            request.header("X-Forwarded-For", forwardedFor);
+        if (forwarded != null)
+            request.header("Forwarded", forwarded);
         return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 }

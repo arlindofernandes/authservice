@@ -199,7 +199,9 @@ class JwtAuthenticationFilterTest {
         for (RuntimeException failure : java.util.List.of(
                 new org.springframework.dao.QueryTimeoutException("sensitive timeout details"),
                 new org.springframework.dao.TransientDataAccessResourceException("sensitive resource details"),
-                new org.springframework.dao.DataAccessResourceFailureException("sensitive resource details"))) {
+                new org.springframework.dao.DataAccessResourceFailureException("sensitive resource details"),
+                new org.springframework.data.redis.RedisSystemException("sensitive ACL details",
+                        new RuntimeException()))) {
             org.mockito.Mockito.doThrow(failure).when(tokenBlacklistService).isBlacklisted("valid-token");
             MockHttpServletRequest request = bearerRequest("valid-token");
             MockHttpServletResponse response = new MockHttpServletResponse();
@@ -239,7 +241,8 @@ class JwtAuthenticationFilterTest {
                 email, tenantId, userId, java.time.Instant.now().plusSeconds(60));
         when(tokenBlacklistService.isBlacklisted(token)).thenReturn(false);
         when(jwtService.validateAccessToken(token)).thenReturn(validatedToken);
-        when(userRepository.findByEmailAndTenantId(email, tenantId)).thenReturn(Optional.of(user(userId, email, tenantId)));
+        when(userRepository.findByEmailAndTenantId(email, tenantId))
+                .thenReturn(Optional.of(user(userId, email, tenantId)));
         when(userDetailsService.loadUserByUsername(email)).thenReturn(userDetails);
         when(jwtService.isTokenValid(validatedToken, userDetails, tenantId))
                 .thenReturn(true);

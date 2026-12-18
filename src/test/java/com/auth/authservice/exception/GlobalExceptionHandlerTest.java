@@ -45,8 +45,8 @@ class GlobalExceptionHandlerTest {
     @Test
     void returnsRfc9457ValidationErrorsWithFieldErrors() throws Exception {
         mockMvc.perform(post("/test/validation")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.type").value("/problems/validation-error"))
@@ -61,8 +61,8 @@ class GlobalExceptionHandlerTest {
     @Test
     void returnsInvalidRequestForMalformedJsonWithoutFieldErrors() throws Exception {
         mockMvc.perform(post("/test/validation")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("invalid-request"))
@@ -85,7 +85,8 @@ class GlobalExceptionHandlerTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("invalid-credentials"))
                 .andExpect(jsonPath("$.detail").value("The supplied credentials are invalid."))
-                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("email"))));
+                .andExpect(jsonPath("$.detail")
+                        .value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("email"))));
     }
 
     @Test
@@ -137,13 +138,21 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void mapsRedisBlacklistWriteFailureWithoutInfrastructureDetails() throws Exception {
+        mockMvc.perform(get("/test/redis-blacklist-unavailable"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("authentication-service-unavailable"));
+    }
+
+    @Test
     void returnsSafeInternalErrors() throws Exception {
         mockMvc.perform(get("/test/internal"))
                 .andExpect(status().isInternalServerError())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("internal-error"))
                 .andExpect(jsonPath("$.detail").value("An unexpected error occurred."))
-                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("database-password"))));
+                .andExpect(jsonPath("$.detail")
+                        .value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("database-password"))));
     }
 
     @Test
@@ -200,6 +209,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/membership-conflict")
         void membershipConflict() {
             throw new MembershipRequestAlreadyExistsException();
+        }
+
+        @GetMapping("/redis-blacklist-unavailable")
+        void redisBlacklistUnavailable() {
+            throw new RedisBlacklistUnavailableException();
         }
 
         @GetMapping("/known-unique-conflict")

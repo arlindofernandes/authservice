@@ -188,6 +188,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return internalError(request);
     }
 
+    @ExceptionHandler(RedisBlacklistUnavailableException.class)
+    public ResponseEntity<ProblemDetail> handleRedisBlacklistUnavailable(
+            RedisBlacklistUnavailableException exception, HttpServletRequest request) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "authentication-service-unavailable",
+                "Authentication service unavailable", "Authentication service is temporarily unavailable.",
+                request, Map.of());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpectedException(Exception exception, HttpServletRequest request) {
         return internalError(request);

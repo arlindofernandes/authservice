@@ -56,14 +56,14 @@ class TokenBlacklistServiceTest {
     }
 
     @Test
-    void recognizesLegacyRawTokenKeysOnlyDuringTheReadTransition() {
+    void doesNotReadLegacyRawTokenKeys() {
         when(redisTemplate.hasKey(org.mockito.ArgumentMatchers.startsWith("token-blacklist:"))).thenReturn(false);
         when(redisTemplate.hasKey(TOKEN)).thenReturn(true);
 
-        assertThat(service.isBlacklisted(TOKEN)).isTrue();
+        assertThat(service.isBlacklisted(TOKEN)).isFalse();
 
         verify(redisTemplate).hasKey(org.mockito.ArgumentMatchers.startsWith("token-blacklist:"));
-        verify(redisTemplate).hasKey(TOKEN);
+        verify(redisTemplate, never()).hasKey(TOKEN);
     }
 
     @Test

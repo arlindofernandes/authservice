@@ -301,9 +301,16 @@ The refresh token must belong to the authenticated user and tenant and must not 
 
 Refresh token revocation is persisted in PostgreSQL, while access token revocation is maintained in Redis.
 
-The refresh token is revoked before the access token is added to the blacklist.
-
-These operations are not part of a single atomic transaction across PostgreSQL and Redis.
+The refresh token is marked revoked in a PostgreSQL transaction before the access
+token is written to the Redis blacklist. The PostgreSQL transaction commits only
+after the blacklist write succeeds. If Redis rejects the write, logout returns
+`503 Service Unavailable`, the PostgreSQL revocation rolls back, and the client
+can retry with the same tokens after Redis recovers. The AuthService fails closed
+when it cannot read the blacklist. A successful Redis write followed by a failed
+PostgreSQL commit can still leave an access token blacklisted while its refresh
+token remains usable; the two stores have no shared atomic transaction. The
+client must treat a non-204 response as an incomplete logout and retry or discard
+its local tokens.
 
 ### 7.2. Access Token Blacklist
 
@@ -331,25 +338,38 @@ Blacklisted access tokens are rejected with `401 Unauthorized` and the `invalid-
 
 Redis-dependent blacklist validation follows a fail-closed policy.
 
-The following exceptions during blacklist validation prevent authentication:
-
-- `DataAccessResourceFailureException`
-- `TransientDataAccessResourceException`
-- `QueryTimeoutException`
+Redis resource failures, timeouts, and Redis ACL errors during blacklist validation prevent authentication.
 
 These failures produce a `503 Service Unavailable` response with the `authentication-service-unavailable` problem code.
 
 Authentication does not proceed when blacklist validation fails due to these conditions.
 
-### 7.4. Legacy Blacklist Compatibility
+### 7.4. Blacklist Key Compatibility
 
-The blacklist temporarily supports lookups using legacy raw-token keys when the corresponding hashed key is not found.
+Only SHA-256-based keys are read or written. Legacy raw-token keys are not consulted.
+Discarding Redis data does not cryptographically invalidate unexpired JWTs. Lost revocation
+entries can allow previously revoked tokens to be accepted again. Discarding the local
+test Redis requires clients to discard their old access tokens; production upgrades
+must preserve revocation state or coordinate token invalidation.
 
-New blacklist entries exclusively use SHA-256-based keys.
-
-Legacy lookup compatibility prevents previously revoked access tokens from becoming valid again after the blacklist key format migration.
-
-Legacy lookup compatibility must remain enabled until all access tokens affected by the migration have expired.
+Redis ACL disables anonymous access and separates `auth_app` from `redis_admin`.
+The application receives only `auth_app` credentials. Runtime permissions are
+limited to `SET`/`EXISTS` on `token-blacklist:*`, `INCR`/`EXPIRE` and
+`EVAL`/`EVALSHA` on `rate-limit:*`, plus `PING` and `INFO` for connection and
+health checks. `INFO` exposes server metadata and cannot be narrowed to a
+section by this ACL. Selectors restrict commands and key patterns, but cannot
+restrict `EVAL` to the application's exact script content. The disabled `default`
+identity retains only `MULTI`, `EXEC`, `INCR`, and `PEXPIREAT` on rate-limit keys
+to recover script effects from AOF; it remains unavailable for authentication.
+The ACL file is generated before Redis starts, with SHA-256 password hashes and
+mode 600, outside the data volume. Redis uses AOF with `appendfsync everysec`,
+RDB snapshots, and `noeviction`. A normal restart test does not guarantee zero
+loss after a crash: recent writes, including revocations, may be lost. Storage
+usage and AOF rewrites require operational monitoring. Redis traffic has no TLS
+in this local deployment.
+Compose injects both Redis passwords as container environment variables, so
+operators with access to Docker configuration metadata can read them. Restrict
+Docker host access and use a dedicated secret delivery mechanism in production.
 
 ### 7.5. Distributed Revocation
 
@@ -817,7 +837,7 @@ The current security model has the following limitations:
 - **Distributed revocation:** Independent JWT validation does not automatically observe access token blacklist entries. Revoked access tokens may remain valid in consumer services until expiration.
 - **Authority changes:** Previously issued access tokens may contain outdated roles and permissions when consumer services rely on token claims for authorization.
 - **Refresh token reuse:** Reuse detection revokes remaining refresh tokens but does not automatically revoke previously issued access tokens.
-- **Logout consistency:** Refresh token revocation in PostgreSQL and access token blacklisting in Redis are not part of a single atomic transaction. Partial revocation may occur if blacklist persistence fails after refresh token revocation.
+- **Logout consistency:** PostgreSQL revocation rolls back if the Redis blacklist write fails, but the stores have no shared atomic transaction. A PostgreSQL commit failure after a successful Redis write may leave the access token blacklisted while the refresh token remains usable. Logout returns an error rather than confirming success; clients should retry or discard local tokens.
 - **Authorization customization:** Roles and permissions are globally defined rather than customizable per tenant.
 - **Tenant isolation:** Tenants share the same database and schema. Isolation depends on correct application-level enforcement of tenant boundaries.
 - **Rate limiting:** Address-based limits may affect multiple users sharing the same network address and do not provide account-based throttling. Fixed-window counters may also allow request bursts across consecutive window boundaries.
