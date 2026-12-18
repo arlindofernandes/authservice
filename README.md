@@ -353,11 +353,11 @@ values to the service. The example environment disables trace export explicitly.
 
 The OpenTelemetry starter also includes a separate Micrometer OTLP metrics
 registry. Its export is controlled independently by
-`MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED`; disabling trace export does not
-disable metrics export or Prometheus. Review the metrics exporter configuration
-when no collector is present; the registry defaults to an OTLP/HTTP metrics
-endpoint on localhost when no metrics endpoint is specified. Set
-`MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED=false` if OTLP metrics are not needed.
+`MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED`; it defaults to `false` in the
+application and Docker Compose. Disabling trace export does not disable metrics
+export or Prometheus. Enable metrics explicitly only when a collector is
+configured; the registry uses its native OTLP/HTTP metrics endpoint when no
+metrics endpoint is specified.
 Disabling both OTLP exports leaves Micrometer Observation and Tracing,
 Prometheus, JSON logging, and health probes available. Prometheus remains
 protected by the platform administrator credential.
@@ -389,6 +389,8 @@ REDIS_PORT=6379
 REDIS_USERNAME=auth_app
 REDIS_PASSWORD=<runtime Redis password>
 REDIS_ADMIN_PASSWORD=<independent Redis administrator password>
+AUTH_METRICS_MEMBERSHIP_REFRESH_MS=30000
+AUTH_METRICS_MEMBERSHIP_INITIAL_DELAY_MS=0
 
 JWT_PRIVATE_KEY=<Base64 PKCS#8 RSA private key>
 JWT_PUBLIC_KEY=<Base64 X.509 RSA public key>
@@ -423,6 +425,15 @@ lost blacklist entries can permit acceptance of still-valid JWTs that were
 previously revoked. Production upgrades require state preservation or coordinated
 token invalidation. Rotating Redis credentials requires reprovisioning the ACL
 file and restarting the affected services with matching runtime credentials.
+
+The `auth.membership.pending` gauge uses an in-memory snapshot refreshed with a
+Spring-managed fixed delay. Both values are milliseconds; the refresh interval
+must be greater than zero and the initial delay must be zero or greater. The
+default refresh interval is 30,000 ms and the default initial delay is zero. The
+initial gauge value is unknown until the first successful refresh, and transient
+database failures retain the last valid value. The value is eventually consistent,
+can become stale during prolonged database outages, and is local to each service
+instance.
 
 ---
 

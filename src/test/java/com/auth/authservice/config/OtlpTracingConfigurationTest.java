@@ -78,7 +78,8 @@ class OtlpTracingConfigurationTest {
 
     @Test
     void traceSwitchDoesNotDisableOtlpMetrics() {
-        runner(Map.of("MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED", "false"))
+        runner(Map.of("MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED", "false",
+                "MANAGEMENT_OTLP_METRICS_EXPORT_ENABLED", "true"))
                 .withBean(Clock.class, () -> Clock.SYSTEM)
                 .withConfiguration(AutoConfigurations.of(OtlpMetricsExportAutoConfiguration.class))
                 .run(context -> {
@@ -86,6 +87,17 @@ class OtlpTracingConfigurationTest {
                     assertThat(context).doesNotHaveBean(SpanExporter.class);
                     assertThat(context).hasSingleBean(OtlpMeterRegistry.class);
                     assertThat(context.getBean(OtlpConfig.class).url()).isNotBlank();
+                });
+    }
+
+    @Test
+    void metricsExportIsDisabledByDefault() {
+        runner(Map.of("MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED", "false"))
+                .withBean(Clock.class, () -> Clock.SYSTEM)
+                .withConfiguration(AutoConfigurations.of(OtlpMetricsExportAutoConfiguration.class))
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(OtlpMeterRegistry.class);
                 });
     }
 
